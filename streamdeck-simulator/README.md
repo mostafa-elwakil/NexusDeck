@@ -340,29 +340,49 @@ The Companion Server provides API endpoints for advanced actions.
 
 ## 📶 توصيل الجهاز: WiFi أو Bluetooth / Deck transport: WiFi or Bluetooth
 
-الجهاز (ESP32) يتصل بالسيرفر المساعد عبر **WiFi** (الافتراضي) أو عبر **Bluetooth LE** — والتبديل يدوي من الاستوديو فقط.
+الجهاز (ESP32) يتصل بالسيرفر المساعد عبر **WiFi** (الافتراضي) أو عبر **Bluetooth LE** — والتبديل يدوي من الاستوديو فقط. اسم البلوتوث ثابت: **`NaxusKey`**، ويبدأ البث فور الإقلاع (قبل الـ WiFi) ويظهر أيضاً على شاشة البداية.
 
-The deck reaches the companion over **WiFi** (default) or **Bluetooth LE**; you switch manually from the Studio.
+The deck reaches the companion over **WiFi** (default) or **Bluetooth LE**; you switch manually from the Studio. The BLE name is always **`NaxusKey`**, advertising starts at boot (before WiFi is even attempted) and the name is drawn on the splash screen.
 
 1. افتح **System** في الاستوديو ثم قسم **Deck connection**.
    Open **System → Deck connection** in the Studio.
-2. اختر **Bluetooth**: السيرفر يبدأ البحث عن `NexusDeck-xxxx`، والجهاز يقرأ الاختيار من `/api/health` ويعيد التشغيل على البلوتوث خلال ثوانٍ.
-   Pick **Bluetooth**: the companion scans for `NexusDeck-xxxx`, the deck reads the choice from `/api/health` and restarts into BLE within seconds.
+2. اختر **Bluetooth**: السيرفر يبدأ البحث عن `NaxusKey`، والجهاز يقرأ الاختيار من `/api/health` ويعيد التشغيل على البلوتوث خلال ثوانٍ.
+   Pick **Bluetooth**: the companion scans for `NaxusKey`, the deck reads the choice from `/api/health` and restarts into BLE within seconds.
 3. لا يوجد اقتران (no pairing): الاتصال يعمل كقناة بيانات فقط، وكل أوامر `API` تمر كما هي عبر البلوتوث.
    No pairing is needed — every `API` call travels over the BLE tunnel unchanged.
 4. للرجوع اختر **WiFi (LAN)**، أو أوقف السيرفر المساعد: الجهاز يرجع تلقائياً للـ WiFi إن كانت شبكته متاحة.
    Switch back with **WiFi (LAN)**, or just quit the companion: the deck falls back to WiFi when its network is reachable.
 
+### ⚙️ إعدادات الجهاز من الاستوديو / Deck settings from the Studio
+
+قسم **Deck settings** في لوحة System يضبط الجهاز نفسه — ويصل عبر WiFi أو البلوتوث على السواء، بدون بوابة إعداد ولا كابل USB:
+
+The **Deck settings** row in the System panel configures the deck itself — over WiFi or Bluetooth, no setup portal and no USB cable:
+
+- **WiFi SSID + password**: تُحفظ في الجهاز ويستخدمها عند الإقلاع التالي على WiFi (أو فوراً بعد إعادة التشغيل من الاستوديو).
+  **WiFi SSID + password**: stored on the deck and used on its next WiFi boot.
+- **Server URL**: عنوان السيرفر (اتركه فارغاً للاكتشاف التلقائي).
+  **Server URL**: the companion address (leave blank for auto).
+- **Brightness + background color**: تُطبَّق فوراً، ويمكن تثبيت اللون بدل اتباع البروفايل.
+  **Brightness + background color**: applied immediately; the color can be pinned or left to follow the profile.
+- **Reboot deck** و**Touch calibration**: أوامر تُنفَّذ مرة واحدة عند المزامنة التالية.
+  **Reboot deck** and **Touch calibration**: one-shot commands delivered on the next sync.
+
+القيم تُرسل كـ headers (`X-Deck-*`) مع رد `/api/get-profile`، أي على نفس الطلب الموثّق الذي يطلبه الجهاز — والتغيير يرفع `deck_rev` فيتغير `profile_hash` ويجلب الجهاز الرد الجديد.
+The values ride as `X-Deck-*` headers on the deck's own `/api/get-profile` reply; a change bumps `deck_rev`, which changes `profile_hash`, so the deck pulls once.
+
 **ملاحظات / Notes**
 
-- بدون شبكة WiFi؟ من بوابة `NexusDeck-Setup` علّم **Use Bluetooth instead of WiFi** واضغط Save — الجهاز يعيد التشغيل على البلوتوث فوراً. وإن فشل الاتصال بـ WiFi عند الإقلاع فسيفتح البلوتوث تلقائياً كخط إنقاذ.
-  No WiFi at all? In the `NexusDeck-Setup` portal tick **Use Bluetooth instead of WiFi** and press Save — the deck reboots straight into BLE. If WiFi fails at boot it also starts Bluetooth automatically as a rescue link.
+- بدون شبكة WiFi؟ لا حاجة لبوابة `NexusDeck-Setup`: ثبّت `NaxusKey` من الاستوديو أو أي تطبيق BLE، أو علّم **Use Bluetooth instead of WiFi** في البوابة. وإن فشل الاتصال بـ WiFi عند الإقلاع فسيفتح البلوتوث تلقائياً كخط إنقاذ.
+  No WiFi at all? The `NexusDeck-Setup` portal is optional: use `NaxusKey` from the Studio or any BLE app, or tick **Use Bluetooth instead of WiFi** in the portal. If WiFi fails at boot the BLE link starts automatically as a rescue path.
 - بث الموسيقى يحتاج WiFi دائماً؛ البلوتوث للتحكم فقط (أزرار، بروفايلات، LED، إحصائيات).
   Music streaming always needs WiFi; Bluetooth carries control only (buttons, profiles, LED, stats).
 - البلوتوث يظهر في شريط الحالة كنقطة **BT** سماوية عند الاتصال وبرتقالية أثناء البحث.
   The status bar shows a **BT** dot: cyan while connected, orange while advertising.
 - حالة الرابط المباشرة: `GET /api/bt/status`، والتشغيل اليدوي: `POST /api/bt/connect` و`POST /api/bt/disconnect`.
   Live link state lives at `GET /api/bt/status`; manual control with `POST /api/bt/connect` and `POST /api/bt/disconnect`.
+- إذا تغيّر عنوان السيرفر (شبكة أو راوتر جديد) والجهاز على WiFi: لا يفتح بوابة الإعداد، بل يسأل `NaxusKey` عن العنوان الصحيح ويتبنّاه إن كان على نفس الشبكة، ويبقى قابلاً للتحكم عبر البلوتوث حتى تعود WiFi.
+  If the deck is on WiFi and the server address went stale (new network/router), it no longer drops into the setup portal: it asks `NaxusKey` for the address, adopts it when it belongs to its own subnet, and stays controllable over Bluetooth until WiFi answers again.
 
 ---
 

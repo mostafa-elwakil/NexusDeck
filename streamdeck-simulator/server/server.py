@@ -909,6 +909,7 @@ def _bt_bridge_status():
     if _ble_bridge is None:
         return {'enabled': False, 'connected': False, 'phase': 'idle',
                 'device': '', 'address': '', 'fw_tag': '', 'last_rtt_ms': 0.0,
+                'last_send_ms': 0.0, 'mtu': 0, 'chunk_size': 20,
                 'requests': 0, 'errors': 0, 'last_error': ''}
     return _ble_bridge.status()
 
@@ -936,11 +937,167 @@ def _bt_stop():
     return True, 'Bluetooth transport disabled'
 
 
+def _bt_stop_after_delivery(timeout_s=45.0):
+    """Stop the bridge only after the deck has read the WiFi choice.
+
+    The deck learns the selected transport from /api/health, which - in
+    Bluetooth mode - only reaches it through this BLE link. Stopping the bridge
+    first leaves a Bluetooth-only deck advertising with nobody to answer, so it
+    would never switch. Keep the link alive until the deck reboots into WiFi
+    (that drops the connection) or the timeout expires.
+    """
+    bridge = _ble_bridge
+    if bridge is None or not bridge.status().get('connected'):
+        return _bt_stop()
+    if not _bt_enabled_setting():
+        return True, 'Bluetooth transport disabled'
+
+    def _wait() -> None:
+        deadline = time.time() + timeout_s
+        while time.time() < deadline:
+            if _bt_enabled_setting():
+                return                       # the user went back to Bluetooth
+            if not bridge.status().get('connected'):
+                break
+            time.sleep(0.5)
+        if not _bt_enabled_setting():
+            _bt_stop()
+
+    threading.Thread(target=_wait, name='nexusdeck-ble-stop', daemon=True).start()
+    return True, 'Bluetooth stays connected until the deck switches to WiFi'
+
+
+# ===== Deck setup pushed over the existing sync channel =====
+# The ESP32 cannot accept an inbound HTTP request over BLE (the deck is the
+# BLE peripheral and the companion drives the tunnel). Device-only settings
+# therefore ride on /api/get-profile as headers: the deck asks for them, the
+# server answers, and the whole exchange is the same authenticated request it
+# already uses for its button profile. Changing any of these keys also bumps
+# deck_rev, which is part of profile_hash, so the deck notices and pulls once.
+DECK_SETTING_KEYS = {
+    'deck_wifi_ssid', 'deck_wifi_pass', 'deck_server_url',
+    'deck_bg_color', 'deck_bg_custom', 'deck_command',
+}
+
+DECK_COMMANDS = {'reboot', 'calibrate_touch'}
+
+
+def _lan_ip_hint():
+    """Best-effort LAN IPv4 of this PC (for the deck's WiFi server URL)."""
+    peer = str(server_settings.get('deck_lan_ip') or '').strip()
+    if peer:
+        # The deck already talked to us from this address: the NIC that owns
+        # that subnet is the one it can reach (VPN adapters never can).
+        try:
+            ip = _best_local_ip_for(peer)
+        except Exception:
+            ip = ''
+        if ip:
+            return ip
+    try:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            probe.settimeout(0.5)
+            probe.connect(('8.8.8.8', 80))
+            return probe.getsockname()[0]
+        finally:
+            probe.close()
+    except Exception:
+        try:
+            return socket.gethostbyname(socket.gethostname())
+        except Exception:
+            return ''
+
+
+def _deck_server_url():
+    saved = str(server_settings.get('deck_server_url') or '').strip()
+    if saved:
+        return saved
+    ip = _lan_ip_hint()
+    port = int(server_settings.get('server_port') or 8765)
+    return f'http://{ip}:{port}' if ip else ''
+
+
+def _deck_bg_color():
+    """Color the deck shows: the pinned one, else the profile's own color."""
+    saved = str(server_settings.get('deck_bg_color') or '').strip()
+    if server_settings.get('deck_bg_custom') and saved:
+        return saved
+    merged = str(current_profile.get('backgroundColor')
+                 or current_profile.get('background') or '').strip()
+    if merged:
+        return merged
+    return saved or '#0d0f14'
+
+
+def _deck_status():
+    rev = int(server_settings.get('deck_rev') or 0)
+    applied = int(server_settings.get('deck_applied_rev') or 0)
+    return {
+        'name': 'NaxusKey',
+        'rev': rev,
+        'applied_rev': applied,
+        'pending': applied < rev,
+        'wifi_configured': bool(server_settings.get('deck_wifi_ssid')),
+        'wifi_ssid': str(server_settings.get('deck_wifi_ssid') or ''),
+        'server_url': _deck_server_url(),
+        'server_url_saved': bool(server_settings.get('deck_server_url')),
+        'brightness': int(server_settings.get('brightness', 100) or 100),
+        'bg_color': _deck_bg_color(),
+        'bg_custom': bool(server_settings.get('deck_bg_custom')),
+    }
+
+
+def _deck_headers():
+    """Headers the ESP32 applies after a /api/get-profile response."""
+    headers = {'X-Deck-Rev': str(int(server_settings.get('deck_rev') or 0)),
+               'X-Deck-Name': 'NaxusKey'}
+    ssid = str(server_settings.get('deck_wifi_ssid') or '').strip()
+    password = str(server_settings.get('deck_wifi_pass') or '')
+    # Only an explicitly saved URL is pushed: the LAN guess can point at the
+    # wrong interface on a multi-homed PC and would strand the deck.
+    server_url = str(server_settings.get('deck_server_url') or '').strip()
+    bg_color = _deck_bg_color()
+    if ssid:
+        headers['X-Deck-Wifi-SSID'] = ssid
+    if password:
+        headers['X-Deck-Wifi-Pass'] = password
+    if server_url:
+        headers['X-Deck-Server-URL'] = server_url
+    if _api_token():
+        headers['X-Deck-API-Token'] = _api_token()
+    if 'brightness' in server_settings:
+        headers['X-Deck-Brightness'] = str(server_settings.get('brightness'))
+    if bg_color:
+        headers['X-Deck-BG-Color'] = bg_color
+    if 'deck_bg_custom' in server_settings:
+        headers['X-Deck-BG-Custom'] = '1' if server_settings.get('deck_bg_custom') else '0'
+    command = str(server_settings.get('deck_command') or '').strip()
+    if command in DECK_COMMANDS:
+        headers['X-Deck-Command'] = command
+    if server_settings.get('deck_wifi_cleared'):
+        headers['X-Deck-Wifi-Reset'] = '1'
+    # Header values cannot contain CR/LF; credentials are user-entered.
+    for key in list(headers):
+        headers[key] = str(headers[key]).replace('\r', ' ').replace('\n', ' ')
+    return headers
+
+
 def _public_settings():
     """Server settings safe to expose to browsers (token value never leaves the server)."""
     public = dict(server_settings)
     public['transport'] = 'bt' if _bt_enabled_setting() else 'wifi'
     public['bt'] = _bt_bridge_status()
+    public['deck'] = _deck_status()
+    public['deck_wifi_ssid'] = str(server_settings.get('deck_wifi_ssid') or '')
+    public['deck_server_url'] = _deck_server_url()
+    public['deck_bg_color'] = _deck_bg_color()
+    public['deck_bg_custom'] = bool(server_settings.get('deck_bg_custom'))
+    public['deck_wifi_pass_configured'] = bool(server_settings.get('deck_wifi_pass'))
+    public['deck_api_token_configured'] = bool(_api_token())
+    public['deck_server_url_saved'] = bool(server_settings.get('deck_server_url'))
+    public.pop('deck_wifi_pass', None)
+    public.pop('deck_api_token', None)
     public['ha_token_configured'] = bool(server_settings.get('ha_token')
                                          or os.getenv('HA_TOKEN', ''))
     public.pop('ha_token', None)
@@ -1219,11 +1376,73 @@ def execute_copy_text(text):
     except subprocess.TimeoutExpired:
         return False, 'Clipboard timeout'
 
+def _profile_hash():
+    """Short content hash of the active profile.
+
+    The deck polls /api/health every few seconds; publishing this hash lets it
+    skip the much larger /api/get-profile transfer when nothing changed. Over
+    Bluetooth every saved transfer is time the touch loop is blocked.
+    """
+    try:
+        import hashlib
+        # Include the device-settings revision (and the LAN token, which is
+        # pushed to the deck) so a settings change makes the hash differ and
+        # the deck pulls the new profile + headers on its next sync.
+        payload = {
+            'profile': current_profile,
+            'deck': {
+                'rev': int(server_settings.get('deck_rev') or 0),
+                'wifi_ssid': server_settings.get('deck_wifi_ssid') or '',
+                'wifi_pass': server_settings.get('deck_wifi_pass') or '',
+                'server_url': _deck_server_url(),
+                'api_token': _api_token(),
+                'brightness': server_settings.get('brightness'),
+                'bg_color': server_settings.get('deck_bg_color') or '',
+                'bg_custom': bool(server_settings.get('deck_bg_custom')),
+                'command': server_settings.get('deck_command') or '',
+                'wifi_cleared': bool(server_settings.get('deck_wifi_cleared')),
+            },
+        }
+        blob = json.dumps(payload, sort_keys=True, ensure_ascii=False,
+                          separators=(',', ':')).encode('utf-8')
+        return hashlib.sha256(blob).hexdigest()[:16]
+    except Exception:
+        return ''
+
+
 @app.route('/api/health', methods=['GET'])
 @rate_limit
 def health_check():
     """Health check endpoint"""
     log_request('GET /api/health')
+
+    # Remember where the deck sits on the LAN. A multi-homed PC (VPN, WSL,
+    # Docker adapters) otherwise advertises an address the deck cannot reach,
+    # and a deck whose saved URL went stale would need the setup portal again.
+    # BLE-tunnelled calls come from loopback and are ignored on purpose.
+    if request.headers.get('X-NexusDeck-Client') == 'esp32':
+        peer = (request.remote_addr or '').strip()
+        if peer and not peer.startswith('127.') and \
+                server_settings.get('deck_lan_ip') != peer:
+            server_settings['deck_lan_ip'] = peer
+            _persist_server_settings(server_settings)
+
+    # The deck reports which device-settings revision it has applied. Publish
+    # that for the Studio, so "Save to deck" can show pending vs applied.
+    try:
+        seen_rev = int(request.headers.get('X-Deck-Settings-Rev', '-1'))
+    except (TypeError, ValueError):
+        seen_rev = -1
+    current_rev = int(server_settings.get('deck_rev') or 0)
+    if seen_rev == current_rev and \
+            int(server_settings.get('deck_applied_rev') or 0) != current_rev:
+        server_settings['deck_applied_rev'] = current_rev
+        # The one-shot command (reboot / touch calibration) travelled with that
+        # revision; drop it so a later settings change does not replay it.
+        server_settings.pop('deck_command', None)
+        server_settings.pop('deck_wifi_cleared', None)
+        _persist_server_settings(server_settings)
+
     return jsonify({
         'status': 'ok',
         'server': 'NexusDeck Companion Server',
@@ -1232,6 +1451,8 @@ def health_check():
         'timestamp': datetime.now().isoformat(),
         # The deck reads this to switch transports (WiFi <-> Bluetooth).
         'transport': 'bt' if _bt_enabled_setting() else 'wifi',
+        'profile_hash': _profile_hash(),
+        'deck': _deck_status(),
         'bt': _bt_bridge_status()
     })
 
@@ -1396,8 +1617,11 @@ def get_system_stats():
     log_request('GET /api/system-stats')
 
     try:
-        # Get CPU usage (average over 1 second)
-        cpu_percent = psutil.cpu_percent(interval=1)
+        # Non-blocking CPU sample: this endpoint is also tunnelled through the
+        # synchronous BLE bridge, where a 1 s sleep stalls every queued deck
+        # request (a tap's execute-action waits behind it). interval=None
+        # returns the usage since the previous call instead of sleeping.
+        cpu_percent = psutil.cpu_percent(interval=None)
 
         # Get memory usage
         memory = psutil.virtual_memory()
@@ -1997,6 +2221,13 @@ def get_profile():
     response = jsonify(current_profile)
     # إضافة الـ IP في الـ Header أو إرساله كجزء من البروفايل
     response.headers['X-Server-IP'] = local_ip
+    response.headers['X-Profile-Hash'] = _profile_hash()
+    # Device-only setup (WiFi credentials, server URL, brightness, background,
+    # one-shot commands) travels with the profile pull. Only the deck gets it,
+    # never a browser preview or a LAN caller.
+    if client == 'esp32':
+        for key, value in _deck_headers().items():
+            response.headers[key] = value
     return response
 
 
@@ -2707,25 +2938,61 @@ def handle_settings():
                    'show_prayer', 'show_date', 'brightness', 'home_slots',
                    'google_client_id', 'google_client_secret',
                    'gcal_ical_url', 'spotify_client_id', 'spotify_client_secret',
-                   'render_pages', 'transport'}
+                   'render_pages', 'transport'} | DECK_SETTING_KEYS
+        deck_changed = False
         for key, value in data.items():
             if key == 'home_slots' and isinstance(value, list):
                 cleaned = [str(item).strip() for item in value[:4]
                            if isinstance(item, str)]
                 server_settings[key] = cleaned
             elif key in allowed and isinstance(value, (str, int, bool)):
-                server_settings[key] = value if not isinstance(value, str) else value.strip()
+                if isinstance(value, str):
+                    value = value.strip()
+                if key == 'deck_wifi_ssid' and not value:
+                    # An explicitly empty SSID means "forget this network".
+                    if server_settings.pop('deck_wifi_ssid', None) is not None:
+                        server_settings['deck_wifi_cleared'] = True
+                        deck_changed = True
+                    server_settings.pop('deck_wifi_pass', None)
+                    continue
+                if key == 'deck_wifi_pass' and not value:
+                    # Blank password alone means "keep the saved one".
+                    continue
+                if key == 'deck_server_url' and value:
+                    if not value.startswith(('http://', 'https://')):
+                        value = 'http://' + value
+                    if value.count(':') < 2:
+                        value = value.rstrip('/') + ':8765'
+                if key == 'deck_bg_color' and value:
+                    value = str(value).strip()
+                    if not value.startswith('#'):
+                        value = '#' + value
+                    if len(value) != 7:
+                        continue
+                if key == 'deck_command' and value not in DECK_COMMANDS:
+                    continue
+                if key == 'brightness' and isinstance(value, (int, float)):
+                    value = max(10, min(100, int(value)))
+                server_settings[key] = value
+                if key in DECK_SETTING_KEYS or key == 'brightness':
+                    deck_changed = True
+        if data.get('deck_bg_custom') is False:
+            # Following the profile again: a pinned color would only confuse the
+            # Studio picker, the profile color wins from now on.
+            server_settings.pop('deck_bg_color', None)
         if not server_settings.get('ha_url'):
             server_settings.pop('ha_url', None)
         if not server_settings.get('ha_token'):
             server_settings.pop('ha_token', None)
+        if deck_changed:
+            server_settings['deck_rev'] = int(server_settings.get('deck_rev') or 0) + 1
         _persist_server_settings(server_settings)
         bt_message = None
         if 'transport' in data:
             if _bt_enabled_setting():
                 _, bt_message = _bt_start()
             else:
-                _, bt_message = _bt_stop()
+                _, bt_message = _bt_stop_after_delivery()
         reply = {'success': True, 'settings': _public_settings()}
         if bt_message:
             reply['message'] = bt_message
@@ -2742,6 +3009,7 @@ def bt_status():
     log_request('GET /api/bt/status')
     return jsonify({'success': True,
                     'transport': 'bt' if _bt_enabled_setting() else 'wifi',
+                    'deck': _deck_status(),
                     'bt': _bt_bridge_status()})
 
 

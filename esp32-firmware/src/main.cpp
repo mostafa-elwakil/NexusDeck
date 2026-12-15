@@ -53,8 +53,15 @@ bool btLinked = false;
 bool btFallback = false;
 
 inline bool netUp() { return wifiConnected || btLinked; }
-inline bool useBt() { return btlink::connected(); }
-inline bool btActive() { return btMode || btFallback || btlink::enabled(); }
+// Only use the BLE pipe when Bluetooth is the selected transport. The link is
+// advertised on every boot (so NaxusKey is always discoverable), but a stray
+// connection from a BLE scanner must not hijack a deck that runs on WiFi.
+inline bool useBt() { return btlink::connected() && (btMode || btFallback); }
+inline bool btActive() { return btMode || btFallback; }
+// Device settings pushed by the companion (see applyDeckSettings): the revision
+// the deck is running, and whether applying them needs a reboot.
+int appliedDeckRev = 0;
+bool deckSettingsRestart = false;
 // MP3 player state (used by loop() and loadSettings())
 bool musicPageActive = false;
 unsigned long musicOpenedAt = 0;
@@ -144,6 +151,32 @@ void prefPutBool(const char* key, bool value) {
     preferences.end();
 }
 
+String prefGetString(const char* key, const char* fallback = "") {
+    preferences.begin("deck", true);
+    String value = preferences.getString(key, fallback);
+    preferences.end();
+    return value;
+}
+
+void prefPutString(const char* key, const String& value) {
+    preferences.begin("deck", false);
+    preferences.putString(key, value);
+    preferences.end();
+}
+
+int prefGetInt(const char* key, int fallback) {
+    preferences.begin("deck", true);
+    int value = preferences.getInt(key, fallback);
+    preferences.end();
+    return value;
+}
+
+void prefPutInt(const char* key, int value) {
+    preferences.begin("deck", false);
+    preferences.putInt(key, value);
+    preferences.end();
+}
+
 // ===== HTTP transport shim (WiFi or the Bluetooth LE tunnel) =====
 // Call sites keep using the HTTPClient-style API; this class decides which
 // pipe to use. On WiFi it wraps a real HTTPClient, on Bluetooth it asks the
@@ -173,6 +206,12 @@ public:
         _hdrCount++;
     }
     void addHeader(const String& name, const String& value) { addHeader(name.c_str(), value); }
+
+    // Force one link for a single request: the recovery probes need to ask the
+    // companion over Bluetooth while WiFi is selected (and the other way round)
+    // without changing the transport the whole deck is using.
+    void useWifiOnly() { _forceWifi = true; }
+    void useBluetoothOnly() { _forceBt = true; }
 
     int GET() { return perform("GET", ""); }
     int POST(const String& body) { return perform("POST", body); }
@@ -207,7 +246,7 @@ private:
     }
 
     int perform(const char* method, const String& body) {
-        _bt = useBt();
+        _bt = _forceBt || (!_forceWifi && useBt());
         if (_bt) {
             String reqHeaders;
             for (uint8_t i = 0; i < _hdrCount; i++) {
@@ -216,12 +255,11 @@ private:
                 reqHeaders += _hdrVal[i];
                 reqHeaders += "\r\n";
             }
-            // BLE is reliable but slower than WiFi (chunked notifications, ~1 s
-            // round trip for a profile-sized payload), so give every request a
-            // sane floor instead of the short WiFi timeouts. Kept at 3 s: the
-            // chunk sender applies back-pressure now, so a longer wait only
-            // means a longer UI freeze when the peer really is gone.
-            uint16_t btTimeout = _timeout < 3000 ? 3000 : _timeout;
+            // BLE is reliable but slower than WiFi (chunked notifications, ~0.5-
+            // 1 s round trip for a profile-sized payload) and some endpoints do
+            // real network work (/api/home-info), so give the request a floor
+            // instead of the short WiFi timeouts.
+            uint16_t btTimeout = _timeout < 6000 ? 6000 : _timeout;
             _status = btlink::httpRequest(method, _path, reqHeaders, body,
                                           _respHeaders, _respBody, btTimeout);
             return _status;
@@ -232,14 +270,21 @@ private:
         HTTPClient client;
         client.setTimeout(_timeout);
         client.begin(_url);
-        static const char* kCollect[] = {"X-Server-IP", "X-WiFi-SSID", "X-WiFi-Pass", "Content-Type"};
-        client.collectHeaders(kCollect, 4);
+        static const char* kCollect[] = {
+            "X-Server-IP", "X-WiFi-SSID", "X-WiFi-Pass", "Content-Type",
+            // Device setup pushed with the profile (see applyDeckSettings).
+            "X-Deck-Rev", "X-Deck-Wifi-SSID", "X-Deck-Wifi-Pass",
+            "X-Deck-Server-URL", "X-Deck-API-Token", "X-Deck-Brightness",
+            "X-Deck-BG-Color", "X-Deck-BG-Custom", "X-Deck-Command",
+            "X-Deck-Wifi-Reset"};
+        const uint8_t kCollectCount = (uint8_t)(sizeof(kCollect) / sizeof(kCollect[0]));
+        client.collectHeaders(kCollect, kCollectCount);
         for (uint8_t i = 0; i < _hdrCount; i++) client.addHeader(_hdrName[i], _hdrVal[i]);
         _status = (strcmp(method, "GET") == 0) ? client.GET() : client.POST(body);
         if (_status > 0) {
             _respBody = client.getString();
             _respHeaders = "";
-            for (uint8_t i = 0; i < 4; i++) {
+            for (uint8_t i = 0; i < kCollectCount; i++) {
                 String v = client.header(kCollect[i]);
                 if (v.length()) {
                     _respHeaders += kCollect[i];
@@ -263,6 +308,8 @@ private:
     uint16_t _timeout = 5000;
     int _status = -1;
     bool _bt = false;
+    bool _forceBt = false;
+    bool _forceWifi = false;
 };
 
 // Begin an authenticated server request (LAN pairing token + client id).
@@ -365,6 +412,7 @@ struct ButtonResetSchedule {
 
 // ===== State Variables =====
 unsigned long lastSyncTime = 0;
+String appliedProfileHash = "";
 unsigned long lastWidgetUpdate = 0;
 unsigned long lastStatusBarDraw = 0;
 unsigned long lastRunningBlink = 0;
@@ -559,7 +607,7 @@ extern TS_Point touchPoint;
 extern bool touchDown;
 int8_t getTouchedButton(uint16_t x, uint16_t y);
 void executeButtonAction(uint8_t index);
-void syncProfile();
+void syncProfile(bool forceProfile = false);
 void applyProfilePayload(const String& payload);
 void updateWidgets();
 void setButtonState(uint8_t index, uint8_t state);
@@ -630,13 +678,15 @@ String homeClockHM();
 
 // Build tag shown on the boot screen + Serial so the flashed version is
 // visible on the device itself (no serial monitor needed to tell versions).
-const char* FW_TAG = "touch-v16q-ble";
+const char* FW_TAG = "touch-v17-ble";
+
+// Bluetooth name shown to phones / the companion app. Fixed on purpose: the
+// companion scans for this exact name, and the user asked to see "NaxusKey"
+// from the very first boot.
+const char* BT_DEVICE_NAME = "NaxusKey";
 
 String btDeviceName() {
-    uint64_t mac = ESP.getEfuseMac();
-    char buf[24];
-    snprintf(buf, sizeof(buf), "NexusDeck-%04X", (uint16_t)(mac & 0xFFFF));
-    return String(buf);
+    return String(BT_DEVICE_NAME);
 }
 
 // ===== Setup =====
@@ -646,6 +696,18 @@ void setup() {
     Serial.println("NexusDeck ESP32-2432S028 Firmware");
     Serial.printf("FW-BUILD: %s\n", FW_TAG);
     Serial.println("=================================\n");
+
+    // Bluetooth LE control link: advertising starts on EVERY boot, before the
+    // display or WiFi, so "NaxusKey" is already visible in a scan within the
+    // first second of power-up. The BLE pipe is only used as the transport when
+    // Bluetooth is selected; on WiFi it stays idle and costs one advertising
+    // interval instead of a second network stack round trip.
+    btMode = prefGetBool("bt_mode", false);
+    btlink::setFwTag(FW_TAG);
+    String btName = btDeviceName();
+    btlink::begin(btName.c_str());
+    Serial.printf("BLE advertising as %s (transport=%s)\n",
+                  btName.c_str(), btMode ? "Bluetooth" : "WiFi");
 
     // Pin scan runs before ANY peripheral claims pins (SD/TFT/touch).
     pinMode(TOUCH_CS, OUTPUT);
@@ -668,15 +730,13 @@ void setup() {
     // Load saved server IP and background color
     loadSettings();
     deckBackgroundColor = parseColor(bgColorHex);
-
-    // Bluetooth LE control link: started only when the user picked Bluetooth
-    // in Studio, so WiFi-only decks never pay for the BLE stack's RAM.
-    btMode = prefGetBool("bt_mode", false);
-    if (btMode) {
-        btlink::setFwTag(FW_TAG);
-        String btName = btDeviceName();
-        btlink::begin(btName.c_str());
-        Serial.printf("BLE control link: %s\n", btName.c_str());
+    // Which device-settings revision the deck is already running (persisted so
+    // a one-shot command is never replayed after a reboot).
+    appliedDeckRev = prefGetInt("deck_rev", 0);
+    int savedBright = prefGetInt("bright", 0);
+    if (savedBright >= 10 && savedBright <= 100) {
+        screenBrightness = (uint8_t)(savedBright * 255 / 100);
+        applyBacklight(true);
     }
 
     pinMode(PIR_PIN, INPUT_PULLDOWN);
@@ -802,13 +862,13 @@ void loop() {
     // the handshake, and a request fired too early blocks the loop until it
     // times out (measured: a 5 s freeze, then a 267 ms sync).
     static unsigned long btSyncAt = 0;
-    if (btLinked && !wasBtLinked) {
+    if (btLinked && !wasBtLinked && btActive()) {
         btSyncAt = millis() + 1500;
     }
     if (btLinked && btSyncAt && millis() >= btSyncAt) {
         btSyncAt = 0;
         Serial.println("BLE link up - syncing profile");
-        syncProfile();
+        syncProfile(true);
     }
 
     // No usable touch calibration (fresh board, wiped NVS, layout bump): the
@@ -1249,15 +1309,19 @@ void setupDisplay() {
     tft.setTextSize(1);
 
     // Show splash screen (with the build tag — tells the flashed version
-    // just by watching the device at power-up)
+    // just by watching the device at power-up) and the Bluetooth name, so the
+    // deck can be found in a phone scan without reading the serial log.
     tft.fillScreen(deckBackgroundColor);
     tft.setTextColor(TFT_WHITE, deckBackgroundColor);
     tft.setTextDatum(MC_DATUM);
-    tft.drawString("NexusDeck CYD", SCREEN_WIDTH/2, SCREEN_HEIGHT/2 - 30, 4);
-    tft.drawString("Initializing...", SCREEN_WIDTH/2, SCREEN_HEIGHT/2 + 16, 2);
+    tft.drawString("NexusDeck CYD", SCREEN_WIDTH/2, SCREEN_HEIGHT/2 - 44, 4);
     tft.setTextColor(TFT_CYAN, deckBackgroundColor);
-    tft.drawString(FW_TAG, SCREEN_WIDTH/2, SCREEN_HEIGHT/2 + 42, 2);
-    delay(2500);
+    tft.drawString("Bluetooth: NaxusKey", SCREEN_WIDTH/2, SCREEN_HEIGHT/2 - 2, 2);
+    tft.setTextColor(TFT_WHITE, deckBackgroundColor);
+    tft.drawString("Initializing...", SCREEN_WIDTH/2, SCREEN_HEIGHT/2 + 26, 2);
+    tft.setTextColor(TFT_LIGHTGREY, deckBackgroundColor);
+    tft.drawString(FW_TAG, SCREEN_WIDTH/2, SCREEN_HEIGHT/2 + 50, 2);
+    delay(2000);
 
     Serial.println("Display initialized!");
 }
@@ -1437,6 +1501,27 @@ void openSetupPortal() {
 }
 
 // ===== WiFi Setup =====
+// Try the credentials saved over Bluetooth (or by an earlier portal) before
+// WiFiManager. Without this a deck whose network changed would sit in the
+// captive portal even though good credentials were just pushed over BLE.
+bool connectSavedWifi(uint32_t timeoutMs) {
+    String ssid = prefGetString("wifi_ssid");
+    String pass = prefGetString("wifi_pass");
+    if (ssid.length() == 0) return false;
+    WiFi.mode(WIFI_STA);
+    // ESP-IDF aborts ("Should enable WiFi modem sleep when both WiFi and
+    // Bluetooth are enabled") if modem sleep is off while the BLE controller
+    // runs. NaxusKey advertises on every boot, so WiFi keeps modem sleep on.
+    if (!btlink::enabled()) WiFi.setSleep(false);
+    WiFi.setTxPower(WIFI_POWER_11dBm);
+    WiFi.begin(ssid.c_str(), pass.c_str());
+    unsigned long start = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - start < timeoutMs) {
+        delay(250);
+    }
+    return WiFi.status() == WL_CONNECTED;
+}
+
 void setupWiFi() {
     // Bluetooth transport: no captive portal and no blocking connect. The BLE
     // link is the pipe; WiFi (only if credentials were saved earlier) is a
@@ -1446,6 +1531,28 @@ void setupWiFi() {
         WiFi.mode(WIFI_STA);
         WiFi.begin();   // no-op when no credentials are stored
         return;
+    }
+
+    String savedSsid = prefGetString("wifi_ssid");
+    if (savedSsid.length() > 0) {
+        tft.fillScreen(deckBackgroundColor);
+        tft.setTextDatum(MC_DATUM);
+        tft.setTextColor(TFT_WHITE, deckBackgroundColor);
+        tft.drawString("Connecting to WiFi...", SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2, 2);
+        Serial.printf("Trying saved WiFi \"%s\"\n", savedSsid.c_str());
+        if (connectSavedWifi(25000)) {
+            wifiConnected = true;
+            tft.fillScreen(deckBackgroundColor);
+            tft.setTextColor(TFT_GREEN, deckBackgroundColor);
+            tft.drawString("WiFi Connected!", SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2 - 20, 4);
+            tft.setTextColor(TFT_WHITE, deckBackgroundColor);
+            tft.drawString(WiFi.localIP().toString(), SCREEN_WIDTH / 2,
+                           SCREEN_HEIGHT / 2 + 16, 2);
+            Serial.printf("WiFi connected: %s\n", WiFi.localIP().toString().c_str());
+            delay(600);
+            return;
+        }
+        Serial.println("Saved WiFi did not answer - opening the setup portal");
     }
 
     WiFiManager wm;
@@ -1558,8 +1665,16 @@ void setupWiFi() {
 
     wifiConnected = (WiFi.status() == WL_CONNECTED);
     if (wifiConnected) {
-        WiFi.setSleep(false);
+        if (!btlink::enabled()) WiFi.setSleep(false);
         WiFi.setTxPower(WIFI_POWER_11dBm);
+        // Remember what the portal actually joined, so the next boot can use
+        // the same fast path (and so a later Bluetooth edit replaces these).
+        String liveSsid = WiFi.SSID();
+        if (liveSsid.length() > 0) {
+            prefPutString("wifi_ssid", liveSsid);
+            prefPutString("wifi_pass", WiFi.psk());
+            Serial.printf("Saved WiFi \"%s\" for the next boot\n", liveSsid.c_str());
+        }
     }
 
     tft.fillScreen(deckBackgroundColor);
@@ -2144,9 +2259,9 @@ void handleTouch() {
             touchContactFired = true; // drift now can only cancel, never re-fire
             touchDebounceUntil = millis() + 280;
 
-            Serial.printf("Press idx=%d \"%s\" at screen=%u,%u raw=%d,%d z=%d\n",
+            Serial.printf("Press idx=%d \"%s\" at screen=%u,%u raw=%d,%d z=%d t=%lu\n",
                           buttonIndex, buttons[buttonIndex].label.c_str(),
-                          x, y, p.x, p.y, p.z);
+                          x, y, p.x, p.y, p.z, (unsigned long)millis());
 
             // Pomodoro buttons: defer action until release (tap) or hold (open page)
             if (buttons[buttonIndex].hasWidget && buttons[buttonIndex].widgetType == "pomodoro") {
@@ -2279,7 +2394,7 @@ void executeButtonAction(uint8_t index) {
             Serial.println("Profile switched successfully! Syncing new profile...");
             setButtonState(index, 3);
             drawButton(index);
-            syncProfile();
+            syncProfile(true);
         } else {
             if (httpCode == 401) {
                 Serial.println("API token rejected - set it in the NexusDeck-Setup portal");
@@ -2358,8 +2473,10 @@ void executeButtonAction(uint8_t index) {
     espHttpBegin(http, url);
     http.addHeader("Content-Type", "application/json");
 
+    unsigned long postStarted = millis();
     int httpCode = http.POST(jsonPayload);
     String responseBody = http.getString();
+    unsigned long postMs = millis() - postStarted;
     bool succeeded = (httpCode == 200);
 
     if (succeeded && responseBody.length() > 0) {
@@ -2370,11 +2487,10 @@ void executeButtonAction(uint8_t index) {
     }
 
     if (succeeded) {
-        Serial.println("Action executed successfully");
+        Serial.printf("Action executed successfully (http=%lums)\n", postMs);
         setButtonState(index, 3); // Success state
     } else {
-        Serial.print("Action failed with code: ");
-        Serial.println(httpCode);
+        Serial.printf("Action failed with code: %d (http=%lums)\n", httpCode, postMs);
         if (httpCode == 401) {
             Serial.println("API token rejected - set it in the NexusDeck-Setup portal");
         }
@@ -2583,6 +2699,9 @@ void ledSyncPresets() {
 // ===== Transport selection (published by the companion in /api/health) =====
 // The Studio toggle is the single control point: it writes "transport":"bt" or
 // "wifi" into the health reply, the deck stores it and restarts into that pipe.
+bool transportSwitchPending = false;
+bool transportSwitchToBt = false;
+
 void applyTransportFromHealth(const String& body) {
     int at = body.indexOf("\"transport\"");
     if (at < 0) return;
@@ -2595,20 +2714,223 @@ void applyTransportFromHealth(const String& body) {
     bool wantBt = (want == "bt" || want == "bluetooth");
     if (wantBt == prefGetBool("bt_mode", false)) return;
 
-    prefPutBool("bt_mode", wantBt);
-    Serial.printf("Transport switched to %s - restarting\n", wantBt ? "Bluetooth" : "WiFi");
+    // Do not reboot here. /api/get-profile still has to deliver the device
+    // settings (new WiFi credentials / server URL) over the CURRENT link.
+    // Rebooting immediately would lose them before they are applied.
+    transportSwitchPending = true;
+    transportSwitchToBt = wantBt;
+    Serial.printf("Transport switch to %s queued\n", wantBt ? "Bluetooth" : "WiFi");
+}
+
+void commitTransportSwitch() {
+    if (!transportSwitchPending) return;
+    transportSwitchPending = false;
+    prefPutBool("bt_mode", transportSwitchToBt);
+    Serial.printf("Transport switched to %s - restarting\n",
+                  transportSwitchToBt ? "Bluetooth" : "WiFi");
     delay(200);
     ESP.restart();
 }
 
-void syncProfile() {
+// ===== Deck device settings pushed over the sync channel =====
+// The deck is the BLE peripheral, so nothing on the outside can call into it.
+// Instead the values the Studio saves (WiFi credentials, server URL, brightness,
+// background, one-shot commands) ride on the /api/get-profile reply as headers:
+// the same authenticated request the deck already makes, so this works
+// identically over WiFi and Bluetooth. deck_rev is persisted so a reboot never
+// replays a command.
+void applyDeckSettings(DeckHttp& client) {
+    String revStr = client.header("X-Deck-Rev");
+    if (revStr.length() == 0) return;
+    int rev = revStr.toInt();
+    int previousRev = prefGetInt("deck_rev", -1);
+
+    String ssid = client.header("X-Deck-Wifi-SSID");
+    String pass = client.header("X-Deck-Wifi-Pass");
+    ssid.trim();
+    if (ssid.length() > 0 &&
+        (ssid != prefGetString("wifi_ssid") || pass != prefGetString("wifi_pass"))) {
+        prefPutString("wifi_ssid", ssid);
+        prefPutString("wifi_pass", pass);
+        Serial.printf("Deck settings: WiFi \"%s\" saved\n", ssid.c_str());
+        // On WiFi the new credentials only matter after a reconnect.
+        if (wifiConnected && !btActive()) deckSettingsRestart = true;
+    }
+
+    String url = client.header("X-Deck-Server-URL");
+    url.trim();
+    if (url.startsWith("http") && url != serverIP) {
+        saveIP(url);
+        Serial.printf("Deck settings: server %s saved\n", url.c_str());
+        if (!btActive()) deckSettingsRestart = true;
+    }
+
+    String token = client.header("X-Deck-API-Token");
+    token.trim();
+    if (token.length() > 0 && token != apiToken) {
+        saveApiToken(token);
+        Serial.println("Deck settings: API token updated");
+    }
+
+    if (client.header("X-Deck-Wifi-Reset") == "1") {
+        prefPutString("wifi_ssid", "");
+        prefPutString("wifi_pass", "");
+        Serial.println("Deck settings: WiFi credentials forgotten");
+    }
+
+    String bright = client.header("X-Deck-Brightness");
+    if (bright.length() > 0) {
+        int pct = bright.toInt();
+        if (pct < 10) pct = 10;
+        if (pct > 100) pct = 100;
+        uint8_t level = (uint8_t)(pct * 255 / 100);
+        if (level != screenBrightness) {
+            screenBrightness = level;
+            prefPutInt("bright", pct);
+            if (!backlightAlert) applyBacklight(true);
+            Serial.printf("Deck settings: brightness %d%%\n", pct);
+        }
+    }
+
+    String bg = client.header("X-Deck-BG-Color");
+    bg.trim();
+    bg.toLowerCase();
+    bool bgValid = (bg.length() == 7 && bg.startsWith("#"));
+    for (int i = 1; bgValid && i < 7; i++) {
+        if (!isxdigit((unsigned char)bg.charAt(i))) bgValid = false;
+    }
+    String bgCustom = client.header("X-Deck-BG-Custom");
+    if (bgCustom.length() > 0) {
+        bool wantCustom = (bgCustom != "0");
+        if (wantCustom != bgColorCustom) {
+            bgColorCustom = wantCustom;
+            prefPutBool("bg_custom", wantCustom);
+            Serial.printf("Deck settings: background %s\n",
+                          wantCustom ? "pinned" : "follows profile");
+        }
+    }
+    if (bgValid && bg != bgColorHex) {
+        prefPutString("bg_color", bg);
+        bgColorHex = bg;
+        deckBackgroundColor = parseColor(bgColorHex);
+        Serial.printf("Deck settings: background %s\n", bg.c_str());
+        if (!anyOverlayActive()) {
+            drawDeckBackground();
+            drawAllButtons();
+            drawStatusBar();
+        }
+    }
+
+    String command = client.header("X-Deck-Command");
+    command.trim();
+    bool freshRevision = (rev != previousRev);
+
+    appliedDeckRev = rev;
+    prefPutInt("deck_rev", rev);
+
+    if (freshRevision && command == "reboot") {
+        Serial.println("Deck settings: reboot requested - restarting");
+        delay(300);
+        ESP.restart();
+    }
+    if (freshRevision && command == "calibrate_touch") {
+        Serial.println("Deck settings: touch calibration requested");
+        openTouchCalPage();
+    }
+}
+
+// ===== Companion rescue: WiFi selected but the saved server address is dead =====
+// A deck that moved to another network still has the old server IP in NVS. Its
+// WiFi is up, nothing answers at that address, and the old behaviour was to
+// open the blocking setup portal - which also stops the main loop, so the
+// Studio could not fix anything. NaxusKey advertises on every boot, so ask the
+// companion over Bluetooth instead: it publishes the address it is reachable
+// at, and only an address on the deck's own subnet is adopted (a VPN / WSL
+// adapter guess must never replace a working URL).
+static String jsonStringField(const String& body, const char* key) {
+    String needle = String("\"") + key + "\"";
+    int at = body.indexOf(needle);
+    if (at < 0) return String("");
+    int colon = body.indexOf(':', at + needle.length());
+    if (colon < 0) return String("");
+    int q1 = body.indexOf('"', colon + 1);
+    if (q1 < 0) return String("");
+    int q2 = body.indexOf('"', q1 + 1);
+    if (q2 <= q1) return String("");
+    return body.substring(q1 + 1, q2);
+}
+
+static bool sameSubnetAsDeck(const String& url) {
+    if (!wifiConnected || WiFi.status() != WL_CONNECTED) return false;
+    if (!url.startsWith("http://")) return false;
+    int start = 7;
+    int end = url.indexOf(':', start);
+    if (end < 0) end = url.indexOf('/', start);
+    if (end < 0) end = (int)url.length();
+    String host = url.substring(start, end);
+    IPAddress ip;
+    if (host.length() == 0 || !ip.fromString(host)) return false;
+    IPAddress local = WiFi.localIP();
+    return ip[0] == local[0] && ip[1] == local[1] && ip[2] == local[2];
+}
+
+// Returns true when the companion answered over Bluetooth (the BLE peer speaks
+// the deck API, so it is the companion and not a stray scanner).
+bool btlinkRecover() {
+    DeckHttp probe;
+    probe.useBluetoothOnly();
+    espHttpBegin(probe, String(SERVER_URL) + "/api/health");
+    probe.setTimeout(2500);
+    int code = probe.GET();
+    if (code != 200) {
+        probe.end();
+        return false;
+    }
+    String body = probe.getString();
+    probe.end();
+
+    String url = jsonStringField(body, "server_url");
+    if (url.length() > 0 && url != SERVER_URL && sameSubnetAsDeck(url)) {
+        saveIP(url);
+        Serial.printf("Server address adopted from the companion: %s\n", url.c_str());
+        syncFailCount = 0;
+        return true;
+    }
+    if (!btFallback) {
+        btFallback = true;
+        Serial.println("WiFi server unreachable - staying on the Bluetooth link");
+    }
+    return true;
+}
+
+void syncProfile(bool forceProfile) {
     if (!netUp()) return;
+
+    // A deck that fell back to Bluetooth keeps checking whether its WiFi link
+    // works again, and returns to WiFi as soon as the server answers there.
+    static unsigned long lastWifiProbe = 0;
+    if (btFallback && !btMode && wifiConnected &&
+        millis() - lastWifiProbe > 60000UL) {
+        lastWifiProbe = millis();
+        DeckHttp wifiProbe;
+        wifiProbe.useWifiOnly();
+        espHttpBegin(wifiProbe, String(SERVER_URL) + "/api/health");
+        wifiProbe.setTimeout(1500);
+        if (wifiProbe.GET() == 200) {
+            btFallback = false;
+            Serial.println("WiFi link recovered - leaving Bluetooth fallback");
+        }
+        wifiProbe.end();
+    }
 
     unsigned long syncStarted = millis();
     String url = String(SERVER_URL) + "/api/health";
 
     http.setTimeout(1500);
     espHttpBegin(http, url);
+    // Tell the server which device-settings revision is already running, so
+    // the Studio can show "applied" instead of "pending".
+    http.addHeader("X-Deck-Settings-Rev", String(appliedDeckRev));
     int httpCode = http.GET();
 
     if (httpCode == 401) {
@@ -2622,41 +2944,64 @@ void syncProfile() {
         serverAvailable = true;
         syncFailCount = 0;
 
+        String healthBody = http.getString();
+
         // The companion publishes the selected transport here, so the user can
         // switch WiFi <-> Bluetooth from the Studio without touching the deck.
-        applyTransportFromHealth(http.getString());
+        applyTransportFromHealth(healthBody);
 
-        // Get profile data
+        // Extract the profile hash published by /api/health. When it matches
+        // what we already applied, skip the ~1.7 KB get-profile transfer: on
+        // Bluetooth that transfer blocks the touch loop for several hundred
+        // milliseconds, and the profile has not changed anyway.
+        String healthHash = "";
+        int hashAt = healthBody.indexOf("\"profile_hash\"");
+        if (hashAt >= 0) {
+            int colon = healthBody.indexOf(':', hashAt);
+            int q1 = (colon >= 0) ? healthBody.indexOf('"', colon + 1) : -1;
+            int q2 = (q1 >= 0) ? healthBody.indexOf('"', q1 + 1) : -1;
+            if (q1 >= 0 && q2 > q1) healthHash = healthBody.substring(q1 + 1, q2);
+        }
+
+        // Get profile data (skipped on periodic sync when unchanged)
         http.end();
-        espHttpBegin(http, String(SERVER_URL) + "/api/get-profile");
-        http.setTimeout(3000);
-        httpCode = http.GET();
+        bool profileUnchanged = !forceProfile && !transportSwitchPending &&
+                                healthHash.length() > 0 &&
+                                healthHash == appliedProfileHash;
+        bool restartForNetwork = false;
+        if (profileUnchanged) {
+            Serial.println("Profile unchanged - skipped get-profile");
+        } else {
+            espHttpBegin(http, String(SERVER_URL) + "/api/get-profile");
+            http.setTimeout(3000);
+            httpCode = http.GET();
 
-        if (httpCode == 200) {
-            String newServerIP = http.header("X-Server-IP");
-            String newSSID = http.header("X-WiFi-SSID");
-            String newPass = http.header("X-WiFi-Pass");
-            if (newServerIP.length() > 0 && newServerIP != serverIP) {
-                Serial.println("Server IP changed! Updating...");
-                saveIP("http://" + newServerIP + ":8765");
-                ESP.restart();
-            }
-            if (newSSID.length() > 0) {
-                String savedSSID = preferences.getString("wifi_ssid", "");
-                String savedPass = preferences.getString("wifi_pass", "");
-                if (newSSID != savedSSID || newPass != savedPass) {
-                    preferences.begin("deck", false);
-                    preferences.putString("wifi_ssid", newSSID);
-                    preferences.putString("wifi_pass", newPass);
-                    preferences.end();
-                    Serial.println("WiFi settings updated from web! Restarting...");
-                    ESP.restart();
+            if (httpCode == 200) {
+                String newServerIP = http.header("X-Server-IP");
+                // Only the WiFi transport uses that address; on Bluetooth the
+                // companion answers the request itself and a restart would just
+                // drop the link.
+                if (!btActive() && newServerIP.length() > 0 && newServerIP != serverIP) {
+                    Serial.println("Server IP changed! Updating...");
+                    saveIP("http://" + newServerIP + ":8765");
+                    restartForNetwork = true;
                 }
-            }
-            String payload = http.getString();
+                String payload = http.getString();
 
-            applyProfilePayload(payload);
-            sdSaveProfile(currentProfileName, payload);
+                applyProfilePayload(payload);
+                sdSaveProfile(currentProfileName, payload);
+                // Device-only setup (WiFi credentials, server URL, brightness,
+                // background, reboot/calibration command) rides on this reply.
+                applyDeckSettings(http);
+                String respHash = http.header("X-Profile-Hash");
+                appliedProfileHash = (respHash.length() > 0) ? respHash : healthHash;
+            }
+            http.end();
+        }
+        if (!transportSwitchPending && (restartForNetwork || deckSettingsRestart)) {
+            Serial.println("Restarting to apply the new network settings");
+            delay(250);
+            ESP.restart();
         }
     } else {
         serverAvailable = false;
@@ -2666,19 +3011,26 @@ void syncProfile() {
                 // Bluetooth is the selected transport: no captive portal, the
                 // companion will reconnect (WiFi is still the fallback link).
                 Serial.println("Companion unreachable over Bluetooth");
+            } else if (btlink::connected()) {
+                // Somebody is attached to NaxusKey, most likely the companion:
+                // let it answer instead of blocking on the setup portal. A
+                // silent peer is ignored and WiFi keeps being retried.
+                if (!btlinkRecover()) {
+                    Serial.println("Bluetooth peer did not answer - retrying WiFi");
+                }
             } else {
                 Serial.println("Server unreachable, opening setup portal...");
                 openSetupPortal();
             }
         }
+        http.end();
     }
 
-    http.end();
     // Refresh the WLED-style preset list so ws2812 preset buttons work.
     // Over Bluetooth the list is pulled far less often: it only changes when
     // the user edits presets, and every pull blocks touch input.
     static unsigned long lastPresetSync = 0;
-    if (serverAvailable &&
+    if (serverAvailable && !transportSwitchPending &&
         (!btActive() || millis() - lastPresetSync > (unsigned long)PRESET_SYNC_INTERVAL_BT)) {
         lastPresetSync = millis();
         ledSyncPresets();
@@ -2686,18 +3038,27 @@ void syncProfile() {
     // How long the loop was blocked: over Bluetooth this is the window where
     // touch input is blind, so keep it small.
     if (btActive()) {
-        Serial.printf("sync blocked loop for %lums\n", millis() - syncStarted);
+        Serial.printf("sync blocked loop for %lums (heap %u)\n",
+                      millis() - syncStarted, (unsigned)ESP.getFreeHeap());
     }
     if (!anyOverlayActive()) {
         drawStatusBar();
     }
+    // Apply a WiFi <-> Bluetooth switch only after the device settings above
+    // had a chance to arrive over the current link.
+    commitTransportSwitch();
 }
 
 // ===== Update Live Widgets =====
 void updateWidgets() {
     bool needsRedraw = false;
 
-    if (netUp() && millis() - lastStatsFetch >= 5000) {
+    // CPU/RAM in the status bar does not need 5 s freshness, and every extra
+    // request is a window where touch input is blind. Poll far less often over
+    // Bluetooth, and never while a finger is on the panel or just lifted.
+    const unsigned long statsEvery = btActive() ? 30000UL : 5000UL;
+    if (netUp() && !touchDown && millis() - lastTouchActivity > 800 &&
+        millis() - lastStatsFetch >= statsEvery) {
         updateSystemStats();
         lastStatsFetch = millis();
     }
@@ -4009,7 +4370,7 @@ void switchToHomeProfile(uint8_t slot) {
     http.end();
     if (code == 200) {
         Serial.printf("Switched to home profile: %s\n", homeNames[slot].c_str());
-        syncProfile();
+        syncProfile(true);
         closeHomeToGrid();
     } else {
         Serial.printf("Home profile switch failed: %d\n", code);

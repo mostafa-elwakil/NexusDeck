@@ -512,8 +512,41 @@ class StudioUI {
                         <button id="btn-transport-bt" class="btn btn-secondary" type="button" style="flex: 1;">Bluetooth</button>
                     </div>
                     <div class="system-hint" style="margin-top: 6px;">
-                        Bluetooth needs no pairing: the companion finds <strong>NexusDeck-xxxx</strong> and runs the same API over BLE.
+                        Bluetooth needs no pairing: the companion finds <strong>NaxusKey</strong> and runs the same API over BLE.
                         The deck switches within a few seconds. Music streaming stays WiFi-only.
+                    </div>
+                </div>
+                <div class="system-row" style="display: block;">
+                    <div class="system-label">⚙️ Deck settings (WiFi or Bluetooth)</div>
+                    <div class="system-hint" id="deck-status-line">Checking…</div>
+                    <div style="display: flex; gap: 6px; margin-top: 8px;">
+                        <input type="text" id="deck-wifi-ssid" class="form-control" placeholder="WiFi name (SSID) — clear to forget" style="flex: 1; min-width: 0;" autocomplete="off">
+                    </div>
+                    <div style="display: flex; gap: 6px; margin-top: 6px;">
+                        <input type="password" id="deck-wifi-pass" class="form-control" placeholder="WiFi password (blank = keep current)" style="flex: 1; min-width: 0;" autocomplete="new-password">
+                    </div>
+                    <div style="display: flex; gap: 6px; margin-top: 6px;">
+                        <input type="text" id="deck-server-url" class="form-control" placeholder="Server URL (blank = auto / keep current)" style="flex: 1; min-width: 0;" autocomplete="off">
+                    </div>
+                    <div style="display: flex; gap: 6px; margin-top: 8px; align-items: center;">
+                        <span class="system-hint" style="flex: none; min-width: 74px;">Brightness</span>
+                        <input type="range" id="deck-brightness" min="10" max="100" step="5" value="100" style="flex: 1;">
+                        <span class="system-hint" id="deck-brightness-value" style="flex: none; min-width: 38px; text-align: right;">100%</span>
+                    </div>
+                    <div style="display: flex; gap: 6px; margin-top: 8px; align-items: center;">
+                        <span class="system-hint" style="flex: none; min-width: 74px;">Background</span>
+                        <input type="color" id="deck-bg-color" value="#0d0f14" style="flex: none; width: 48px; height: 30px; padding: 0; border: none; background: none;">
+                        <label class="system-hint" style="flex: 1; display: flex; gap: 6px; align-items: center; margin: 0;">
+                            <input type="checkbox" id="deck-bg-custom"> Pin this color (else follow the profile)
+                        </label>
+                    </div>
+                    <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
+                        <button id="btn-deck-save" class="btn btn-secondary" type="button" style="flex: 1;">💾 Save to deck</button>
+                        <button id="btn-deck-reboot" class="btn btn-secondary" type="button" style="flex: 1;">🔄 Reboot deck</button>
+                        <button id="btn-deck-cal" class="btn btn-secondary" type="button" style="flex: 1;">🎯 Touch calibration</button>
+                    </div>
+                    <div class="system-hint" style="margin-top: 6px;">
+                        Stored on the companion and pushed to <strong>NaxusKey</strong> on its next sync — works over Bluetooth too, so no setup portal and no USB cable are needed.
                     </div>
                 </div>
                 <div class="system-row" style="display: block;">
@@ -957,6 +990,7 @@ class StudioUI {
         await this.loadSpotifyState();
         await this.loadSecurityState();
         await this.loadTransportState();
+        await this.loadDeckSettings();
         await this.loadStateAudit();
     }
 
@@ -984,8 +1018,101 @@ class StudioUI {
             } else {
                 line.textContent = 'Transport: Bluetooth — searching for the deck…';
             }
+            this.renderDeckStatus(data.deck, mode);
         } catch (error) {
             if (!quiet) line.textContent = `Connection status unavailable: ${error.message}`;
+        }
+    }
+
+    renderDeckStatus(deck, mode) {
+        const line = document.getElementById('deck-status-line');
+        if (!line) return;
+        const info = deck || {};
+        const name = info.name || 'NaxusKey';
+        const link = mode === 'bt' ? 'Bluetooth' : 'WiFi';
+        if (info.pending) {
+            line.textContent = `${name}: settings saved — waiting for the deck to pick them up…`;
+            return;
+        }
+        const wifi = info.wifi_configured
+            ? `WiFi: ${info.wifi_ssid || 'saved'}`
+            : 'WiFi: not set';
+        line.textContent = `${name} — up to date · ${wifi} · server ${info.server_url || 'auto'} · ${link} link`;
+    }
+
+    async loadDeckSettings() {
+        try {
+            const response = await fetch(`${this.actions.serverUrl}/api/settings`);
+            const settings = await response.json();
+            if (!response.ok) throw new Error(settings.error || 'Failed to load settings');
+            const ssid = document.getElementById('deck-wifi-ssid');
+            const url = document.getElementById('deck-server-url');
+            const bg = document.getElementById('deck-bg-color');
+            const custom = document.getElementById('deck-bg-custom');
+            const bright = document.getElementById('deck-brightness');
+            const brightValue = document.getElementById('deck-brightness-value');
+            if (ssid && !ssid.value) ssid.value = settings.deck_wifi_ssid || '';
+            if (url && !url.value) url.value = settings.deck_server_url_saved ? (settings.deck_server_url || '') : '';
+            if (bg) bg.value = settings.deck_bg_color || '#0d0f14';
+            if (custom) custom.checked = !!settings.deck_bg_custom;
+            const pct = Number(settings.brightness) || 100;
+            if (bright) bright.value = String(Math.max(10, Math.min(100, pct)));
+            if (brightValue) brightValue.textContent = `${bright ? bright.value : pct}%`;
+            this.deckSettingsLoaded = true;
+        } catch (error) {
+            const line = document.getElementById('deck-status-line');
+            if (line) line.textContent = `Deck settings unavailable: ${error.message}`;
+        }
+    }
+
+    async saveDeckSettings() {
+        const read = (id) => (document.getElementById(id)?.value || '').trim();
+        const body = {};
+        const ssid = read('deck-wifi-ssid');
+        const pass = document.getElementById('deck-wifi-pass')?.value || '';
+        const url = read('deck-server-url');
+        const bg = read('deck-bg-color');
+        const custom = !!document.getElementById('deck-bg-custom')?.checked;
+        const bright = Number(read('deck-brightness')) || 100;
+        if (ssid) body.deck_wifi_ssid = ssid;
+        else if (this.deckSettingsLoaded) body.deck_wifi_ssid = '';
+        if (pass) body.deck_wifi_pass = pass;
+        if (url) body.deck_server_url = url;
+        if (bg) body.deck_bg_color = bg;
+        body.deck_bg_custom = custom;
+        body.brightness = bright;
+        try {
+            const response = await fetch(`${this.actions.serverUrl}/api/settings`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+            const result = await response.json();
+            if (!result.success) throw new Error(result.error || 'Failed to save deck settings');
+            const passInput = document.getElementById('deck-wifi-pass');
+            if (passInput) passInput.value = '';
+            this.showToast('Deck settings saved — the deck applies them on its next sync', 4000);
+            await this.loadTransportState(true);
+        } catch (error) {
+            this.showToast(error.message, 4000);
+        }
+    }
+
+    async sendDeckCommand(command) {
+        try {
+            const response = await fetch(`${this.actions.serverUrl}/api/settings`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ deck_command: command }),
+            });
+            const result = await response.json();
+            if (!result.success) throw new Error(result.error || 'Failed to queue the command');
+            this.showToast(command === 'reboot'
+                ? 'Reboot queued — the deck restarts on its next sync'
+                : 'Touch calibration queued — the deck opens it on its next sync', 4000);
+            await this.loadTransportState(true);
+        } catch (error) {
+            this.showToast(error.message, 4000);
         }
     }
 
@@ -1679,6 +1806,23 @@ class StudioUI {
 
         document.getElementById('btn-transport-bt')?.addEventListener('click', () => {
             this.setTransport('bt');
+        });
+
+        document.getElementById('btn-deck-save')?.addEventListener('click', () => {
+            this.saveDeckSettings();
+        });
+
+        document.getElementById('btn-deck-reboot')?.addEventListener('click', () => {
+            this.sendDeckCommand('reboot');
+        });
+
+        document.getElementById('btn-deck-cal')?.addEventListener('click', () => {
+            this.sendDeckCommand('calibrate_touch');
+        });
+
+        document.getElementById('deck-brightness')?.addEventListener('input', (event) => {
+            const out = document.getElementById('deck-brightness-value');
+            if (out) out.textContent = `${event.target.value}%`;
         });
 
         this.setupIconPicker();

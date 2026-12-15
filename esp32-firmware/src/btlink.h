@@ -67,6 +67,31 @@ inline void resetInbox() {
     s_respReady = false;
 }
 
+// Replies are tagged with the request id (X-Deck-Req) they answer. A reply for
+// a request the deck already gave up on must not be handed to the next caller:
+// one slow endpoint (/api/home-info) used to shift every following reply by one
+// - the health body ended up parsed as the profile and the deck fought a
+// garbage state until the link resynced. Untagged replies (older companion) are
+// still accepted.
+inline bool frameMatchesSeq(uint32_t seq) {
+    if (!s_respReady || s_frameLen < 12) return true;
+    const uint8_t* p = s_buf + 5;
+    uint16_t len = s_frameLen;
+    char want[12];
+    int wlen = snprintf(want, sizeof(want), "%lu", (unsigned long)seq);
+    bool tagged = false;
+    for (uint16_t i = 0; (uint16_t)(i + 11) < len; i++) {
+        if (memcmp(p + i, "X-Deck-Req:", 11) != 0) continue;
+        tagged = true;
+        uint16_t j = (uint16_t)(i + 11);
+        while (j < len && p[j] == ' ') j++;
+        if ((uint16_t)(j + wlen) <= len && memcmp(p + j, want, (size_t)wlen) == 0) {
+            return true;
+        }
+    }
+    return !tagged;
+}
+
 // Called from the BLE task for every write on the RX characteristic.
 // The completed frame is left in s_buf and owned by the app task until the
 // next resetInbox(), so nothing is copied across task boundaries.
@@ -108,12 +133,35 @@ inline void feed(const uint8_t* data, uint16_t len) {
 class RxCallbacks : public NimBLECharacteristicCallbacks {
     void onWrite(NimBLECharacteristic* chr) override {
         if (!chr) return;
+        // No logging here: this runs in the BLE host callback context and a
+        // Serial.printf per chunk directly slows down the notification stream.
         NimBLEAttValue value = chr->getValue();
         feed(value.data(), (uint16_t)value.length());
     }
 };
 
 static RxCallbacks s_rxCallbacks;
+
+// Ask the central for a short connection interval + large LL packets as soon
+// as it connects. Without this the link can sit on a slow interval where each
+// 240-byte reply chunk takes hundreds of ms to arrive: a 1.5 KB profile then
+// needs several seconds, blowing the request timeout and freezing the deck.
+class ServerCallbacks : public NimBLEServerCallbacks {
+    void onConnect(NimBLEServer* pServer, ble_gap_conn_desc* desc) override {
+        if (!pServer || !desc) return;
+        Serial.printf("BTDBG connected handle=%u itvl=%u mtu=%u\n",
+                      (unsigned)desc->conn_handle, (unsigned)desc->conn_itvl,
+                      (unsigned)ble_att_mtu(desc->conn_handle));
+        pServer->updateConnParams(desc->conn_handle, 6, 12, 0, 400);
+        pServer->setDataLen(desc->conn_handle, 251);
+    }
+    void onDisconnect(NimBLEServer* pServer, ble_gap_conn_desc* desc) override {
+        (void)pServer; (void)desc;
+        Serial.println("BTDBG disconnected");
+    }
+};
+
+static ServerCallbacks s_serverCallbacks;
 
 inline bool connected() {
     return s_started && s_server && s_server->getConnectedCount() > 0;
@@ -135,13 +183,28 @@ inline bool sendFrame(const char* payload, uint16_t len) {
     if (!connected() || !s_tx) return false;
 
     uint16_t chunk = 20;
+    uint16_t peerMtu = 0;
     if (s_server->getConnectedCount() > 0) {
         NimBLEConnInfo peer = s_server->getPeerInfo(0);
-        uint16_t mtu = s_server->getPeerMTU(peer.getConnHandle());
-        if (mtu > 23) chunk = (uint16_t)(mtu - 3);
+        peerMtu = s_server->getPeerMTU(peer.getConnHandle());
+        if (peerMtu > 23) chunk = (uint16_t)(peerMtu - 3);
     }
     if (chunk < 20) chunk = 20;
-    if (chunk > 180) chunk = 180;
+    // NimBLE can notify up to ATT_MTU-3 (244 with the 247 MTU we request).
+    // Bigger chunks mean fewer notifications/connection events per reply.
+    if (chunk > 244) chunk = 244;
+    static uint16_t lastLoggedMtu = 0;
+    static uint16_t lastLoggedItvl = 0;
+    uint16_t peerItvl = 0;
+    if (s_server->getConnectedCount() > 0) {
+        NimBLEConnInfo peer = s_server->getPeerInfo(0);
+        peerItvl = peer.getConnInterval();
+    }
+    if (peerMtu != lastLoggedMtu || peerItvl != lastLoggedItvl) {
+        lastLoggedMtu = peerMtu;
+        lastLoggedItvl = peerItvl;
+        Serial.printf("BTDBG peerMtu=%u chunk=%u itvl=%u\n", peerMtu, chunk, peerItvl);
+    }
 
     uint16_t crc = crc16((const uint8_t*)payload, len);
     uint16_t sent = 0;
@@ -166,6 +229,7 @@ inline void begin(const char* name) {
     NimBLEDevice::init(name);
     NimBLEDevice::setMTU(247);
     s_server = NimBLEDevice::createServer();
+    s_server->setCallbacks(&s_serverCallbacks);
     NimBLEService* svc = s_server->createService(kServiceUuid);
     s_rx = svc->createCharacteristic(kRxUuid, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
     s_rx->setCallbacks(&s_rxCallbacks);
@@ -215,6 +279,9 @@ inline int httpRequest(const String& method, const String& path,
                        String& outHeaders, String& outBody, uint16_t timeoutMs) {
     if (!connected()) return -2;
 
+    static uint32_t s_reqSeq = 0;
+    const uint32_t seq = ++s_reqSeq;
+
     String req;
     req.reserve(160 + headers.length() + body.length());
     req += method;
@@ -224,6 +291,8 @@ inline int httpRequest(const String& method, const String& path,
     req += headers;
     req += "X-Deck-FW: ";
     req += s_fwTag;
+    req += "\r\nX-Deck-Req: ";
+    req += String(seq);
     req += "\r\nContent-Length: ";
     req += String(body.length());
     req += "\r\n\r\n";
@@ -231,6 +300,11 @@ inline int httpRequest(const String& method, const String& path,
 
     uint32_t deadline = millis() + timeoutMs;
     uint8_t attempt = 0;
+    uint32_t reqStart = millis();
+    uint32_t sendDone = reqStart;
+
+    Serial.printf("BTDBG req %s %s len=%u\n", method.c_str(), path.c_str(),
+                  (unsigned)req.length());
 
     while ((int32_t)(deadline - millis()) > 0 && attempt < 3) {
         resetInbox();
@@ -241,22 +315,41 @@ inline int httpRequest(const String& method, const String& path,
             attempt++;
             continue;
         }
+        sendDone = millis();
 
-        while (!s_respReady) {
-            if (!connected()) return -2;
-            if ((int32_t)(deadline - millis()) <= 0) break;
-            delay(2);
+        bool matched = false;
+        for (;;) {
+            while (!s_respReady) {
+                if (!connected()) return -2;
+                if ((int32_t)(deadline - millis()) <= 0) break;
+                delay(2);
+            }
+            if (!s_respReady) break;
+            if (frameMatchesSeq(seq)) {
+                matched = true;
+                break;
+            }
+            // Reply to a request we already abandoned: drop it and keep
+            // waiting for the answer that belongs to this one.
+            Serial.printf("BTDBG dropped stale reply for %s\n", path.c_str());
+            resetInbox();
         }
-        if (!s_respReady) {
-            // Ask the peer to resend the last response, then wait again.
-            const char* resync = "RESYNC";
-            sendFrame(resync, 6);
-            attempt++;
-            continue;
-        }
-        break;
+        if (matched) break;
+
+        // Ask the peer to resend the last response, then wait again.
+        const char* resync = "RESYNC";
+        Serial.printf("BTDBG timeout %s attempt=%u after %lums\n",
+                      path.c_str(), (unsigned)attempt,
+                      (unsigned long)(millis() - reqStart));
+        sendFrame(resync, 6);
+        attempt++;
+        continue;
     }
     if (!s_respReady) return -1;
+    Serial.printf("BTDBG ok %s send=%lums wait=%lums frameLen=%u attempts=%u\n",
+                  path.c_str(), (unsigned long)(sendDone - reqStart),
+                  (unsigned long)(millis() - sendDone), (unsigned)s_frameLen,
+                  (unsigned)attempt);
 
     // Copy the frame out of the shared buffer while the BLE task is parked.
     uint16_t frameLen = s_frameLen;

@@ -57,10 +57,13 @@ def _reason(code: int) -> str:
             500: 'Internal Server Error', 503: 'Service Unavailable'}.get(code, 'OK')
 
 
+DECK_NAME = 'NaxusKey'
+
+
 class BleBridge:
     """Connects to the deck as a BLE central and answers its HTTP requests."""
 
-    def __init__(self, app, device_prefix: str = 'NexusDeck', logger=print):
+    def __init__(self, app, device_prefix: str = DECK_NAME, logger=print):
         self.app = app
         self.device_prefix = device_prefix
         self.log = logger
@@ -83,6 +86,9 @@ class BleBridge:
             'address': '',
             'fw_tag': '',
             'last_rtt_ms': 0.0,
+            'last_send_ms': 0.0,
+            'mtu': 0,
+            'chunk_size': 20,
             'requests': 0,
             'errors': 0,
             'last_error': '',
@@ -170,7 +176,7 @@ class BleBridge:
                     await asyncio.sleep(1.5)
                     continue
 
-                self._set(phase='connecting', device=device.name or 'NexusDeck',
+                self._set(phase='connecting', device=device.name or DECK_NAME,
                           address=device.address)
                 self.log(f'[BT] connecting to {device.name or device.address}')
                 async with BleakClient(device, timeout=20) as client:
@@ -205,7 +211,9 @@ class BleBridge:
     @staticmethod
     def _match(device, adv) -> bool:
         name = (adv.local_name or device.name or '')
-        if name.startswith('NexusDeck'):
+        # NaxusKey is the current name; NexusDeck-xxxx keeps older firmware
+        # (and already-flashed units) connectable.
+        if name.startswith(DECK_NAME) or name.startswith('NexusDeck'):
             return True
         uuids = [u.lower() for u in (adv.service_uuids or [])]
         return SERVICE_UUID.lower() in uuids
@@ -257,9 +265,17 @@ class BleBridge:
         response = await asyncio.to_thread(self._dispatch, payload)
         elapsed = (time.perf_counter() - started) * 1000.0
         self._last_response = response
+        send_started = time.perf_counter()
         await self._send(client, response)
+        send_ms = (time.perf_counter() - send_started) * 1000.0
         self._set(last_rtt_ms=round(elapsed, 1),
+                  last_send_ms=round(send_ms, 1),
                   requests=self.status().get('requests', 0) + 1)
+        try:
+            first = payload.split(b'\r\n', 1)[0].decode('utf-8', 'replace')
+        except Exception:
+            first = '?'
+        self.log(f'[BT] {first} resp={len(response)}B dispatch={elapsed:.0f}ms send={send_ms:.0f}ms')
 
     async def _send(self, client, text: bytes):
         header, length = encode_frame(text)
@@ -268,6 +284,21 @@ class BleBridge:
         except Exception:
             mtu = 23
         chunk = max(20, min(240, mtu - 3))
+        # Ask the characteristic for the real "write without response" limit.
+        # On Windows client.mtu_size can still report the 23-byte default while
+        # the connection actually negotiated a much larger ATT MTU; sending
+        # 20-byte slices in that case multiplies the number of WinRT GATT
+        # round-trips and turns a 1.5 KB profile reply into a multi-second
+        # stall that freezes the deck's touch loop.
+        try:
+            rx_char = client.services.get_characteristic(RX_UUID)
+            char_limit = int(getattr(rx_char, 'max_write_without_response_size', 0) or 0)
+            if char_limit >= 20:
+                chunk = max(20, min(240, char_limit))
+        except Exception:
+            pass
+        chunk = int(chunk)
+        started = time.perf_counter()
         try:
             await client.write_gatt_char(RX_UUID, header, response=False)
             offset = 0
@@ -279,6 +310,9 @@ class BleBridge:
         except Exception as error:
             self._set(connected=False, last_error=f'write: {error}')
             raise
+        finally:
+            elapsed = (time.perf_counter() - started) * 1000.0
+            self._set(mtu=mtu, chunk_size=chunk, last_send_ms=round(elapsed, 1))
 
     # ------------------------------------------------------------------ request
     def _dispatch(self, payload: bytes) -> bytes:
@@ -325,6 +359,17 @@ class BleBridge:
 
         if len(payload_out) > MAX_RESPONSE:
             payload_out = payload_out[:MAX_RESPONSE]
+
+        # Echo the deck's request id so it can tell this reply apart from one
+        # belonging to a request it already gave up on (a slow endpoint used to
+        # shift every following reply by one).
+        req_id = ''
+        for key, value in headers.items():
+            if key.lower() == 'x-deck-req':
+                req_id = value
+                break
+        if req_id:
+            out_headers.insert(0, f'X-Deck-Req: {req_id}')
 
         head_text = f'HTTP/1.0 {status} {_reason(status)}\r\n'
         head_text += '\r\n'.join(out_headers)
