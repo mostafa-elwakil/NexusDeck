@@ -505,6 +505,18 @@ class StudioUI {
                     <button id="btn-quit-server" class="btn btn-secondary" type="button" style="flex: none;">Quit</button>
                 </div>
                 <div class="system-row" style="display: block;">
+                    <div class="system-label">Deck connection</div>
+                    <div class="system-hint" id="transport-status-line">Checking�?�</div>
+                    <div style="display: flex; gap: 6px; margin-top: 8px;">
+                        <button id="btn-transport-wifi" class="btn btn-secondary" type="button" style="flex: 1;">WiFi (LAN)</button>
+                        <button id="btn-transport-bt" class="btn btn-secondary" type="button" style="flex: 1;">Bluetooth</button>
+                    </div>
+                    <div class="system-hint" style="margin-top: 6px;">
+                        Bluetooth needs no pairing: the companion finds <strong>NexusDeck-xxxx</strong> and runs the same API over BLE.
+                        The deck switches within a few seconds. Music streaming stays WiFi-only.
+                    </div>
+                </div>
+                <div class="system-row" style="display: block;">
                     <div class="system-label">🔒 LAN Security (pairing token)</div>
                     <div class="system-hint" id="api-token-status-line">Checking…</div>
                     <div style="display: flex; gap: 6px; margin-top: 8px;">
@@ -944,7 +956,55 @@ class StudioUI {
         await this.loadGoogleState();
         await this.loadSpotifyState();
         await this.loadSecurityState();
+        await this.loadTransportState();
         await this.loadStateAudit();
+    }
+
+    async loadTransportState(quiet = false) {
+        const line = document.getElementById('transport-status-line');
+        const wifiBtn = document.getElementById('btn-transport-wifi');
+        const btBtn = document.getElementById('btn-transport-bt');
+        if (!line) return;
+        try {
+            const response = await fetch(`${this.actions.serverUrl}/api/bt/status`);
+            const data = await response.json();
+            if (!data.success) throw new Error(data.error || 'status failed');
+            const mode = data.transport === 'bt' ? 'bt' : 'wifi';
+            const bt = data.bt || {};
+            if (wifiBtn) wifiBtn.classList.toggle('is-active', mode === 'wifi');
+            if (btBtn) btBtn.classList.toggle('is-active', mode === 'bt');
+            if (mode === 'wifi') {
+                line.textContent = 'Transport: WiFi (LAN) — select Bluetooth to use the BLE link';
+            } else if (bt.connected) {
+                const rtt = bt.last_rtt_ms ? ` · ${bt.last_rtt_ms} ms` : '';
+                const fw = bt.fw_tag ? ` · ${bt.fw_tag}` : '';
+                line.textContent = `Transport: Bluetooth — connected to ${bt.device || 'deck'}${rtt}${fw}`;
+            } else if (bt.phase === 'error' || bt.last_error) {
+                line.textContent = `Transport: Bluetooth — waiting (${bt.last_error || 'link error'})`;
+            } else {
+                line.textContent = 'Transport: Bluetooth — searching for the deck…';
+            }
+        } catch (error) {
+            if (!quiet) line.textContent = `Connection status unavailable: ${error.message}`;
+        }
+    }
+
+    async setTransport(mode) {
+        try {
+            const response = await fetch(`${this.actions.serverUrl}/api/settings`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ transport: mode === 'bt' ? 'bt' : 'wifi' }),
+            });
+            const result = await response.json();
+            if (!result.success) throw new Error(result.error || 'Failed to save transport');
+            this.showToast(mode === 'bt'
+                ? 'Bluetooth selected — the deck switches within a few seconds'
+                : 'WiFi selected — the deck switches back within a few seconds', 4000);
+            await this.loadTransportState();
+        } catch (error) {
+            this.showToast(error.message, 3000);
+        }
     }
 
     escapeAttr(value) {
@@ -1613,6 +1673,14 @@ class StudioUI {
             }
         });
 
+        document.getElementById('btn-transport-wifi')?.addEventListener('click', () => {
+            this.setTransport('wifi');
+        });
+
+        document.getElementById('btn-transport-bt')?.addEventListener('click', () => {
+            this.setTransport('bt');
+        });
+
         this.setupIconPicker();
         this.setupInspectorPreviewListeners();
         this.renderPresetTemplates();
@@ -1708,6 +1776,13 @@ class StudioUI {
             clearInterval(this.deviceStatusTimer);
         }
         this.deviceStatusTimer = setInterval(() => this.pollDeviceStatus(), 5000);
+        // The BLE link state changes without any user action (deck reboot,
+        // out of range), so the transport row refreshes on its own timer.
+        this.loadTransportState(true);
+        if (this.transportTimer) {
+            clearInterval(this.transportTimer);
+        }
+        this.transportTimer = setInterval(() => this.loadTransportState(true), 4000);
     }
 
     async pollDeviceStatus() {

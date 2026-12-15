@@ -1,0 +1,280 @@
+// btlink.h - Bluetooth LE control link for NexusDeck
+//
+// The deck is the BLE peripheral; the companion app (Python / bleak) is the
+// central. Instead of inventing a second protocol, both directions carry the
+// SAME HTTP request/response text the WiFi transport uses, so every existing
+// endpoint keeps working unchanged.
+//
+//   frame     : 0xA5 | len_lo len_hi | crc_lo crc_hi | payload[len]
+//   request   : "GET /api/health HTTP/1.0\r\n<hdrs>\r\n<body>"
+//   response  : "HTTP/1.0 200 OK\r\n<hdrs>\r\n<body>"
+//   resync    : payload "RESYNC" (the deck saw a torn frame, resend the bytes)
+//
+// Characteristics use the Nordic UART Service UUIDs so any BLE tool
+// (nRF Connect, bleak, Web Bluetooth) can talk to the deck for diagnostics.
+//
+// Memory: one static 16 KB receive buffer is allocated while Bluetooth
+// transport is enabled (nothing is allocated when the user picked WiFi).
+
+#pragma once
+
+#include <Arduino.h>
+#include <NimBLEDevice.h>
+
+namespace btlink {
+
+static const char* kServiceUuid = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E";
+static const char* kRxUuid      = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E";  // central -> deck
+static const char* kTxUuid      = "6E400003-B5A3-F393-E0A9-E50E24DCCA9E";  // deck -> central
+
+static const uint8_t  kFrameStart = 0xA5;
+static const uint16_t kFrameMax   = 16384;   // payload bytes
+static const uint16_t kRxCapacity = kFrameMax + 8;
+
+static bool                   s_started = false;
+static NimBLEServer*          s_server = nullptr;
+static NimBLECharacteristic*  s_tx = nullptr;
+static NimBLECharacteristic*  s_rx = nullptr;
+
+static uint8_t                s_buf[kRxCapacity];
+static volatile uint16_t      s_have = 0;      // bytes held in s_buf
+static volatile uint16_t      s_need = 0;      // payload bytes expected (0 = header pending)
+static volatile uint16_t      s_frameLen = 0;  // payload bytes of the frame in s_buf
+static volatile bool          s_respReady = false;
+static volatile uint32_t      s_lastWriteMs = 0;
+static String                 s_fwTag = "nexusdeck";
+static uint32_t               s_reconnects = 0;
+
+inline void setFwTag(const char* tag) { s_fwTag = tag ? tag : ""; }
+
+// CRC-16/CCITT-FALSE over the payload. A plain additive checksum lets two
+// bytes swapped in transit go unnoticed, which is easy to hit with BLE.
+inline uint16_t crc16(const uint8_t* data, uint16_t len) {
+    uint16_t crc = 0xFFFF;
+    for (uint16_t i = 0; i < len; i++) {
+        crc ^= (uint16_t)data[i] << 8;
+        for (uint8_t bit = 0; bit < 8; bit++) {
+            crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
+        }
+    }
+    return crc;
+}
+
+inline void resetInbox() {
+    s_have = 0;
+    s_need = 0;
+    s_frameLen = 0;
+    s_respReady = false;
+}
+
+// Called from the BLE task for every write on the RX characteristic.
+// The completed frame is left in s_buf and owned by the app task until the
+// next resetInbox(), so nothing is copied across task boundaries.
+inline void feed(const uint8_t* data, uint16_t len) {
+    s_lastWriteMs = millis();
+    for (uint16_t i = 0; i < len; i++) {
+        uint8_t b = data[i];
+        if (s_respReady) continue;                            // consumer has not read it yet
+        uint16_t have = s_have;
+        if (have == 0 && b != kFrameStart) continue;          // resync on noise
+        if (have >= kRxCapacity) { resetInbox(); continue; }
+
+        s_buf[have++] = b;
+        s_have = have;
+
+        if (have == 5) {
+            uint16_t need = (uint16_t)s_buf[1] | ((uint16_t)s_buf[2] << 8);
+            if (need > kFrameMax) { resetInbox(); continue; }
+            s_need = need;
+            if (need == 0) {
+                // Zero-length payload: a valid (empty) response.
+                s_frameLen = 0;
+                s_respReady = true;
+            }
+        } else if (have >= 5 && have == (uint16_t)(5 + s_need)) {
+            uint16_t want = (uint16_t)s_buf[3] | ((uint16_t)s_buf[4] << 8);
+            uint16_t got  = crc16(s_buf + 5, s_need);
+            if (want == got) {
+                s_frameLen = s_need;
+                s_respReady = true;
+            } else {
+                s_have = 0;
+                s_need = 0;
+            }
+        }
+    }
+}
+
+class RxCallbacks : public NimBLECharacteristicCallbacks {
+    void onWrite(NimBLECharacteristic* chr) override {
+        if (!chr) return;
+        NimBLEAttValue value = chr->getValue();
+        feed(value.data(), (uint16_t)value.length());
+    }
+};
+
+static RxCallbacks s_rxCallbacks;
+
+inline bool connected() {
+    return s_started && s_server && s_server->getConnectedCount() > 0;
+}
+
+inline bool enabled() { return s_started; }
+
+// Send one framed payload over notifications. The slice size follows the MTU
+// the phone/PC actually negotiated (falls back to 20 bytes = the BLE minimum),
+// because a notification longer than MTU-3 is silently dropped by the stack.
+inline bool sendFrame(const char* payload, uint16_t len) {
+    if (!connected() || !s_tx) return false;
+
+    uint16_t chunk = 20;
+    if (s_server->getConnectedCount() > 0) {
+        NimBLEConnInfo peer = s_server->getPeerInfo(0);
+        uint16_t mtu = s_server->getPeerMTU(peer.getConnHandle());
+        if (mtu > 23) chunk = (uint16_t)(mtu - 3);
+    }
+    if (chunk < 20) chunk = 20;
+    if (chunk > 180) chunk = 180;
+
+    uint16_t crc = crc16((const uint8_t*)payload, len);
+    uint16_t sent = 0;
+    uint8_t head[5] = {kFrameStart, (uint8_t)(len & 0xFF), (uint8_t)(len >> 8),
+                       (uint8_t)(crc & 0xFF), (uint8_t)(crc >> 8)};
+
+    s_tx->notify(head, 5);
+    delay(2);
+    while (sent < len) {
+        uint16_t slice = (uint16_t)(len - sent);
+        if (slice > chunk) slice = chunk;
+        s_tx->notify((uint8_t*)(payload + sent), slice);
+        sent += slice;
+        delay(2);
+        if ((sent & 0x3FF) == 0) delay(2);
+    }
+    return true;
+}
+
+inline void begin(const char* name) {
+    if (s_started) return;
+    NimBLEDevice::init(name);
+    NimBLEDevice::setMTU(247);
+    s_server = NimBLEDevice::createServer();
+    NimBLEService* svc = s_server->createService(kServiceUuid);
+    s_rx = svc->createCharacteristic(kRxUuid, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+    s_rx->setCallbacks(&s_rxCallbacks);
+    s_tx = svc->createCharacteristic(kTxUuid, NIMBLE_PROPERTY::NOTIFY);
+    svc->start();
+
+    NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+    adv->addServiceUUID(kServiceUuid);
+    adv->setScanResponse(true);
+    adv->setMinPreferred(0x06);
+    adv->setMaxPreferred(0x12);
+    NimBLEDevice::startAdvertising();
+    s_started = true;
+    resetInbox();
+}
+
+inline void end() {
+    if (!s_started) return;
+    NimBLEDevice::deinit(true);
+    s_started = false;
+    s_server = nullptr;
+    s_tx = nullptr;
+    s_rx = nullptr;
+    resetInbox();
+}
+
+// Keep advertising alive: NimBLE stops advertising after a peer disconnects.
+inline void loop() {
+    if (!s_started) return;
+    static uint32_t lastCheck = 0;
+    if (millis() - lastCheck < 2000) return;
+    lastCheck = millis();
+    if (s_server->getConnectedCount() == 0) {
+        if (!NimBLEDevice::getAdvertising()->isAdvertising()) {
+            NimBLEDevice::startAdvertising();
+            s_reconnects++;
+        }
+    }
+}
+
+inline uint32_t reconnectCount() { return s_reconnects; }
+
+// Perform one HTTP request over the link. Returns the status code, -1 on
+// timeout, -2 when the link is down.
+inline int httpRequest(const String& method, const String& path,
+                       const String& headers, const String& body,
+                       String& outHeaders, String& outBody, uint16_t timeoutMs) {
+    if (!connected()) return -2;
+
+    String req;
+    req.reserve(160 + headers.length() + body.length());
+    req += method;
+    req += ' ';
+    req += path;
+    req += " HTTP/1.0\r\n";
+    req += headers;
+    req += "X-Deck-FW: ";
+    req += s_fwTag;
+    req += "\r\nContent-Length: ";
+    req += String(body.length());
+    req += "\r\n\r\n";
+    req += body;
+
+    uint32_t deadline = millis() + timeoutMs;
+    uint8_t attempt = 0;
+
+    while ((int32_t)(deadline - millis()) > 0 && attempt < 3) {
+        resetInbox();
+
+        if (!sendFrame(req.c_str(), (uint16_t)req.length())) {
+            delay(20);
+            if (!connected()) return -2;
+            attempt++;
+            continue;
+        }
+
+        while (!s_respReady) {
+            if (!connected()) return -2;
+            if ((int32_t)(deadline - millis()) <= 0) break;
+            delay(2);
+        }
+        if (!s_respReady) {
+            // Ask the peer to resend the last response, then wait again.
+            const char* resync = "RESYNC";
+            sendFrame(resync, 6);
+            attempt++;
+            continue;
+        }
+        break;
+    }
+    if (!s_respReady) return -1;
+
+    // Copy the frame out of the shared buffer while the BLE task is parked.
+    uint16_t frameLen = s_frameLen;
+    String raw;
+    raw.reserve(frameLen + 1);
+    for (uint16_t i = 0; i < frameLen; i++) raw += (char)s_buf[5 + i];
+    resetInbox();
+
+    // Split "HTTP/1.0 <code> <reason>\r\n<headers>\r\n\r\n<body>".
+    int lineEnd = raw.indexOf("\r\n");
+    if (lineEnd < 0) return -1;
+    String statusLine = raw.substring(0, lineEnd);
+    int sp1 = statusLine.indexOf(' ');
+    int status = -1;
+    if (sp1 > 0) status = statusLine.substring(sp1 + 1).toInt();
+
+    int bodyStart = raw.indexOf("\r\n\r\n");
+    if (bodyStart >= 0) {
+        outHeaders = raw.substring(lineEnd + 2, bodyStart);
+        outBody = raw.substring(bodyStart + 4);
+    } else {
+        outHeaders = raw.substring(lineEnd + 2);
+        outBody = "";
+    }
+    return status;
+}
+
+}  // namespace btlink

@@ -526,6 +526,14 @@ textarea.form-control {
     background: rgba(255, 255, 255, 0.08);
 }
 
+/* Selected state for segmented toggles (e.g. WiFi vs Bluetooth transport). */
+.btn.is-active {
+    background: linear-gradient(135deg, var(--accent) 0%, #3a6fe0 100%);
+    border-color: transparent;
+    color: #ffffff;
+    font-weight: 600;
+}
+
 .btn-block {
     width: 100%;
 }

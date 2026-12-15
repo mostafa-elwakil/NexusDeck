@@ -29,6 +29,7 @@
 #include <AudioGeneratorMP3.h>
 #include <AudioOutputI2S.h>
 #include "ledmatrix.h"
+#include "btlink.h"
 #include "config.h"
 #undef SERVER_URL
 #define SERVER_URL serverIP.c_str()
@@ -39,6 +40,17 @@ String serverIP = "";
 String bgColorHex = "#0d0f14";
 bool bgColorCustom = false;
 String apiToken = "";
+// ===== Transport (WiFi or Bluetooth LE) =====
+// btMode  : the user picked Bluetooth in the companion (persisted in NVS).
+// btLinked: a companion app is connected to the deck over BLE right now.
+// WiFi stays configured either way, so a dead BLE link never bricks the deck.
+bool wifiConnected = false;
+bool serverAvailable = false;
+bool btMode = false;
+bool btLinked = false;
+
+inline bool netUp() { return wifiConnected || btLinked; }
+inline bool useBt() { return btMode && btLinked; }
 // MP3 player state (used by loop() and loadSettings())
 bool musicPageActive = false;
 unsigned long musicOpenedAt = 0;
@@ -114,8 +126,137 @@ void saveApiToken(String token) {
     apiToken = token;
 }
 
+// ===== NVS helpers for the transport choice =====
+bool prefGetBool(const char* key, bool fallback) {
+    preferences.begin("deck", true);
+    bool value = preferences.getBool(key, fallback);
+    preferences.end();
+    return value;
+}
+
+void prefPutBool(const char* key, bool value) {
+    preferences.begin("deck", false);
+    preferences.putBool(key, value);
+    preferences.end();
+}
+
+// ===== HTTP transport shim (WiFi or the Bluetooth LE tunnel) =====
+// Call sites keep using the HTTPClient-style API; this class decides which
+// pipe to use. On WiFi it wraps a real HTTPClient, on Bluetooth it asks the
+// companion app to run the same request locally and send the reply back.
+class DeckHttp {
+public:
+    void begin(const String& url) {
+        _url = url;
+        _path = url;
+        int scheme = _path.indexOf("://");
+        if (scheme >= 0) {
+            int slash = _path.indexOf('/', scheme + 3);
+            _path = (slash >= 0) ? _path.substring(slash) : String("/");
+        }
+        _hdrCount = 0;
+        _respHeaders = "";
+        _respBody = "";
+        _status = -1;
+    }
+
+    void setTimeout(uint16_t ms) { _timeout = ms; }
+
+    void addHeader(const char* name, const String& value) {
+        if (_hdrCount >= kMaxHeaders) return;
+        _hdrName[_hdrCount] = name;
+        _hdrVal[_hdrCount] = value;
+        _hdrCount++;
+    }
+    void addHeader(const String& name, const String& value) { addHeader(name.c_str(), value); }
+
+    int GET() { return perform("GET", ""); }
+    int POST(const String& body) { return perform("POST", body); }
+
+    String getString() { return _respBody; }
+    int status() const { return _status; }
+    bool viaBluetooth() const { return _bt; }
+    void end() {}
+
+    String header(const char* name) const {
+        const String key = String(name) + ":";
+        int at = 0;
+        while (at < (int)_respHeaders.length()) {
+            int eol = _respHeaders.indexOf("\r\n", at);
+            if (eol < 0) eol = _respHeaders.length();
+            String line = _respHeaders.substring(at, eol);
+            int colon = line.indexOf(':');
+            if (colon > 0 && line.substring(0, colon).equalsIgnoreCase(key.substring(0, key.length() - 1))) {
+                return trimCopy(line.substring(colon + 1));
+            }
+            at = eol + 2;
+        }
+        return String("");
+    }
+
+private:
+    static const uint8_t kMaxHeaders = 6;
+
+    static String trimCopy(String s) {
+        s.trim();
+        return s;
+    }
+
+    int perform(const char* method, const String& body) {
+        _bt = useBt();
+        if (_bt) {
+            String reqHeaders;
+            for (uint8_t i = 0; i < _hdrCount; i++) {
+                reqHeaders += _hdrName[i];
+                reqHeaders += ": ";
+                reqHeaders += _hdrVal[i];
+                reqHeaders += "\r\n";
+            }
+            _status = btlink::httpRequest(method, _path, reqHeaders, body,
+                                          _respHeaders, _respBody, _timeout);
+            return _status;
+        }
+
+        if (!wifiConnected) { _status = -1; return _status; }
+
+        HTTPClient client;
+        client.setTimeout(_timeout);
+        client.begin(_url);
+        static const char* kCollect[] = {"X-Server-IP", "X-WiFi-SSID", "X-WiFi-Pass", "Content-Type"};
+        client.collectHeaders(kCollect, 4);
+        for (uint8_t i = 0; i < _hdrCount; i++) client.addHeader(_hdrName[i], _hdrVal[i]);
+        _status = (strcmp(method, "GET") == 0) ? client.GET() : client.POST(body);
+        if (_status > 0) {
+            _respBody = client.getString();
+            _respHeaders = "";
+            for (uint8_t i = 0; i < 4; i++) {
+                String v = client.header(kCollect[i]);
+                if (v.length()) {
+                    _respHeaders += kCollect[i];
+                    _respHeaders += ": ";
+                    _respHeaders += v;
+                    _respHeaders += "\r\n";
+                }
+            }
+        }
+        client.end();
+        return _status;
+    }
+
+    String _url;
+    String _path;
+    String _hdrName[kMaxHeaders];
+    String _hdrVal[kMaxHeaders];
+    uint8_t _hdrCount = 0;
+    String _respHeaders;
+    String _respBody;
+    uint16_t _timeout = 5000;
+    int _status = -1;
+    bool _bt = false;
+};
+
 // Begin an authenticated server request (LAN pairing token + client id).
-void espHttpBegin(HTTPClient& client, const String& url) {
+void espHttpBegin(DeckHttp& client, const String& url) {
     client.begin(url);
     client.addHeader("X-NexusDeck-Client", "esp32");
     if (apiToken.length() > 0) {
@@ -171,7 +312,7 @@ const int SYNC_INTERVAL = 3000; // Sync every 3 seconds to reduce display/power 
 // ===== Objects =====
 TFT_eSPI tft = TFT_eSPI();
 XPT2046_Touchscreen touch(TOUCH_CS, TOUCH_IRQ);
-HTTPClient http;
+DeckHttp http;
 
 // ===== Button Structure =====
 struct Button {
@@ -215,8 +356,6 @@ unsigned long lastRunningBlink = 0;
 unsigned long touchDebounceUntil = 0;
 bool runningBlinkOn = false;
 int8_t lastPressedButton = -1;
-bool wifiConnected = false;
-bool serverAvailable = false;
 int cpuPercent = 0;
 int ramPercent = 0;
 unsigned long lastStatsFetch = 0;
@@ -468,7 +607,14 @@ String homeClockHM();
 
 // Build tag shown on the boot screen + Serial so the flashed version is
 // visible on the device itself (no serial monitor needed to tell versions).
-const char* FW_TAG = "touch-v16f-ledsync";
+const char* FW_TAG = "touch-v16g-ble";
+
+String btDeviceName() {
+    uint64_t mac = ESP.getEfuseMac();
+    char buf[24];
+    snprintf(buf, sizeof(buf), "NexusDeck-%04X", (uint16_t)(mac & 0xFFFF));
+    return String(buf);
+}
 
 // ===== Setup =====
 void setup() {
@@ -499,6 +645,16 @@ void setup() {
     // Load saved server IP and background color
     loadSettings();
     deckBackgroundColor = parseColor(bgColorHex);
+
+    // Bluetooth LE control link: started only when the user picked Bluetooth
+    // in Studio, so WiFi-only decks never pay for the BLE stack's RAM.
+    btMode = prefGetBool("bt_mode", false);
+    if (btMode) {
+        btlink::setFwTag(FW_TAG);
+        String btName = btDeviceName();
+        btlink::begin(btName.c_str());
+        Serial.printf("BLE control link: %s\n", btName.c_str());
+    }
 
     pinMode(PIR_PIN, INPUT_PULLDOWN);
 #if ENABLE_DHT
@@ -612,6 +768,9 @@ void cancelStuckPress() {
 }
 
 void loop() {
+    // BLE control link: keep advertising alive and publish the link state.
+    btLinked = btlink::connected();
+    btlink::loop();
     // Backlight phase-end alert blinking (non-blocking)
     updateBacklight();
     // Non-blocking buzzer sequences + MP3 streaming pump
@@ -904,7 +1063,7 @@ void loop() {
     // Sync profile from server. Never during/just-after a touch: the HTTP
     // round-trip blocks touch polling, which felt like a laggy, misplaced
     // deck. Back off to 10s when the server is unreachable.
-    if (wifiConnected && !touchDown && millis() - lastTouchActivity > 800 &&
+    if (netUp() && !touchDown && millis() - lastTouchActivity > 800 &&
         (currentTime - lastSyncTime > (unsigned long)(serverAvailable ? SYNC_INTERVAL : 10000))) {
         syncProfile();
         lastSyncTime = currentTime;
@@ -1181,6 +1340,16 @@ void openSetupPortal() {
 
 // ===== WiFi Setup =====
 void setupWiFi() {
+    // Bluetooth transport: no captive portal and no blocking connect. The BLE
+    // link is the pipe; WiFi (only if credentials were saved earlier) is a
+    // silent fallback so the Studio can switch the deck back to LAN.
+    if (btMode) {
+        Serial.println("Bluetooth transport: skipping WiFi setup");
+        WiFi.mode(WIFI_STA);
+        WiFi.begin();   // no-op when no credentials are stored
+        return;
+    }
+
     WiFiManager wm;
     wm.setConfigPortalTimeout(180);
 
@@ -1904,7 +2073,7 @@ void executeButtonAction(uint8_t index) {
 
     Button& btn = buttons[index];
 
-    if (!wifiConnected || !serverAvailable) {
+    if (!netUp() || !serverAvailable) {
         Serial.println("Cannot execute action - server not available");
         setButtonState(index, 4);
         drawButton(index);
@@ -2249,7 +2418,7 @@ static void parseUpdateNotice(const String& payload) {
 
 // ===== WLED-style LED preset sync (cheap GET, once per sync cycle) =====
 void ledSyncPresets() {
-    if (!wifiConnected) return;
+    if (!netUp()) return;
     // This payload also carries the master light state (color/effect/power
     // from the Studio Light panel). A 45 s throttle made panel changes look
     // broken ("solid color not working"): the new color only arrived after a
@@ -2258,7 +2427,7 @@ void ledSyncPresets() {
     static unsigned long lastLedSync = 0;
     if (millis() - lastLedSync < 2500) return;
     lastLedSync = millis();
-    HTTPClient presetsHttp;
+    DeckHttp presetsHttp;
     presetsHttp.setTimeout(1500);
     espHttpBegin(presetsHttp, String(SERVER_URL) + "/api/led-presets");
     int code = presetsHttp.GET();
@@ -2274,8 +2443,29 @@ void ledSyncPresets() {
     presetsHttp.end();
 }
 
+// ===== Transport selection (published by the companion in /api/health) =====
+// The Studio toggle is the single control point: it writes "transport":"bt" or
+// "wifi" into the health reply, the deck stores it and restarts into that pipe.
+void applyTransportFromHealth(const String& body) {
+    int at = body.indexOf("\"transport\"");
+    if (at < 0) return;
+    int colon = body.indexOf(':', at);
+    int q1 = (colon >= 0) ? body.indexOf('"', colon + 1) : -1;
+    int q2 = (q1 >= 0) ? body.indexOf('"', q1 + 1) : -1;
+    if (q1 < 0 || q2 <= q1) return;
+
+    String want = body.substring(q1 + 1, q2);
+    bool wantBt = (want == "bt" || want == "bluetooth");
+    if (wantBt == prefGetBool("bt_mode", false)) return;
+
+    prefPutBool("bt_mode", wantBt);
+    Serial.printf("Transport switched to %s - restarting\n", wantBt ? "Bluetooth" : "WiFi");
+    delay(200);
+    ESP.restart();
+}
+
 void syncProfile() {
-    if (!wifiConnected) return;
+    if (!netUp()) return;
 
     String url = String(SERVER_URL) + "/api/health";
 
@@ -2293,6 +2483,10 @@ void syncProfile() {
     if (httpCode == 200) {
         serverAvailable = true;
         syncFailCount = 0;
+
+        // The companion publishes the selected transport here, so the user can
+        // switch WiFi <-> Bluetooth from the Studio without touching the deck.
+        applyTransportFromHealth(http.getString());
 
         // Get profile data
         http.end();
@@ -2329,9 +2523,15 @@ void syncProfile() {
     } else {
         serverAvailable = false;
         if (++syncFailCount >= 5) {
-            Serial.println("Server unreachable, opening setup portal...");
             syncFailCount = 0;
-            openSetupPortal();
+            if (btMode) {
+                // Bluetooth is the selected transport: no captive portal, the
+                // companion will reconnect (WiFi is still the fallback link).
+                Serial.println("Companion unreachable over Bluetooth");
+            } else {
+                Serial.println("Server unreachable, opening setup portal...");
+                openSetupPortal();
+            }
         }
     }
 
@@ -2349,7 +2549,7 @@ void syncProfile() {
 void updateWidgets() {
     bool needsRedraw = false;
 
-    if (wifiConnected && millis() - lastStatsFetch >= 5000) {
+    if (netUp() && millis() - lastStatsFetch >= 5000) {
         updateSystemStats();
         lastStatsFetch = millis();
     }
@@ -2423,7 +2623,7 @@ void updateWidgets() {
 }
 
 void updateSystemStats() {
-    HTTPClient statsHttp;
+    DeckHttp statsHttp;
     espHttpBegin(statsHttp, String(SERVER_URL) + "/api/system-stats");
     int httpCode = statsHttp.GET();
 
@@ -2873,8 +3073,8 @@ void openCalendarPage() {
     calError = "";
     calDetail = -1;
     ignoreTouchUntil = millis() + 250;
-    if (!wifiConnected) {
-        calError = "No WiFi";
+    if (!netUp()) {
+        calError = "No link";
         drawCalendarPage();
         Serial.println("Calendar: no WiFi");
         return;
@@ -2884,7 +3084,7 @@ void openCalendarPage() {
     tft.setTextColor(TFT_WHITE, deckBackgroundColor);
     tft.drawString("Loading events...", SCREEN_WIDTH / 2, 60, 2);
 
-    HTTPClient h;
+    DeckHttp h;
     h.setTimeout(10000);
     espHttpBegin(h, String(SERVER_URL) + "/api/google/events?limit=8");
     if (h.GET() != 200) {
@@ -2930,11 +3130,11 @@ void closeCalendarPage() {
 
 // ===== Spotify now-playing page (control + display) =====
 bool spotFetchNow() {
-    if (!wifiConnected) {
-        spotError = "No WiFi";
+    if (!netUp()) {
+        spotError = "No link";
         return false;
     }
-    HTTPClient h;
+    DeckHttp h;
     h.setTimeout(10000);
     espHttpBegin(h, String(SERVER_URL) + "/api/spotify/now");
     if (h.GET() != 200) {
@@ -2964,8 +3164,8 @@ bool spotFetchNow() {
 }
 
 bool spotSendOperation(const String& operation) {
-    if (!wifiConnected) return false;
-    HTTPClient h;
+    if (!netUp()) return false;
+    DeckHttp h;
     h.setTimeout(10000);
     espHttpBegin(h, String(SERVER_URL) + "/api/execute-action");
     h.addHeader("Content-Type", "application/json");
@@ -3104,8 +3304,8 @@ void musicScanSD() {
     // Track list comes from the companion (Documents/NexusDeck/music).
     mp3Count = 0;
     mp3Index = -1;
-    if (!wifiConnected) return;
-    HTTPClient h;
+    if (!netUp()) return;
+    DeckHttp h;
     h.setTimeout(8000);
     espHttpBegin(h, String(SERVER_URL) + "/api/music/tracks");
     if (h.GET() != 200) {
@@ -3198,7 +3398,7 @@ void drawMusicPage() {
     tft.drawFastHLine(10, 28, SCREEN_WIDTH - 20, TFT_DARKGREY);
     if (!wifiConnected) {
         tft.setTextColor(TFT_YELLOW, deckBackgroundColor);
-        tft.drawString("No WiFi", SCREEN_WIDTH / 2, 60, 2);
+        tft.drawString(btMode ? "Audio needs WiFi" : "No WiFi", SCREEN_WIDTH / 2, 60, 2);
     } else if (mp3Count == 0) {
         tft.setTextColor(TFT_LIGHTGREY, deckBackgroundColor);
         tft.drawString("Put .mp3 in music folder", SCREEN_WIDTH / 2, 60, 2);
@@ -3439,12 +3639,12 @@ String homeClockHM() {
 }
 
 void fetchProfileNames() {
-    if (!wifiConnected) return;
+    if (!netUp()) return;
     // Throttle: re-entering home rapidly must not stall the loop with HTTP
     static unsigned long lastNamesFetch = 0;
     if (lastNamesFetch != 0 && millis() - lastNamesFetch < 10000) return;
     lastNamesFetch = millis();
-    HTTPClient h;
+    DeckHttp h;
     h.setTimeout(2500);
     espHttpBegin(h, String(SERVER_URL) + "/api/profiles");
     if (h.GET() == 200) {
@@ -3470,10 +3670,10 @@ void fetchProfileNames() {
 }
 
 void fetchHomeInfo(bool force) {
-    if (!wifiConnected) return;
+    if (!netUp()) return;
     if (!force && millis() - lastHomeInfoFetch < 60000) return;
     lastHomeInfoFetch = millis();
-    HTTPClient h;
+    DeckHttp h;
     h.setTimeout(3000);
     espHttpBegin(h, String(SERVER_URL) + "/api/home-info");
     if (h.GET() != 200) {
@@ -4226,6 +4426,8 @@ void updateRunningIndicators() {
 void drawStatusBar() {
     static bool lastWifiConnected = false;
     static bool lastServerAvailable = false;
+    static bool lastBtMode = false;
+    static bool lastBtLinked = false;
     static int lastCpuPercent = -1;
     static int lastRamPercent = -1;
     static String lastProfileName = "";
@@ -4234,6 +4436,8 @@ void drawStatusBar() {
     if (statusBarDrawn &&
         lastWifiConnected == wifiConnected &&
         lastServerAvailable == serverAvailable &&
+        lastBtMode == btMode &&
+        lastBtLinked == btLinked &&
         lastCpuPercent == cpuPercent &&
         lastRamPercent == ramPercent &&
         lastProfileName == currentProfileName &&
@@ -4243,6 +4447,8 @@ void drawStatusBar() {
 
     lastWifiConnected = wifiConnected;
     lastServerAvailable = serverAvailable;
+    lastBtMode = btMode;
+    lastBtLinked = btLinked;
     lastCpuPercent = cpuPercent;
     lastRamPercent = ramPercent;
     lastProfileName = currentProfileName;
@@ -4254,14 +4460,26 @@ void drawStatusBar() {
     tft.drawFastHLine(0, STATUS_BAR_HEIGHT - 1, SCREEN_WIDTH, UI_BORDER);
 
     uint16_t wifiColor = wifiConnected ? TFT_GREEN : TFT_RED;
-    uint16_t serverColor = serverAvailable ? TFT_GREEN : (wifiConnected ? TFT_YELLOW : deckBackgroundColor);
+    uint16_t serverColor = serverAvailable ? TFT_GREEN : (netUp() ? TFT_YELLOW : deckBackgroundColor);
+
+    // Bluetooth transport: the first dot becomes the BLE link light (cyan when
+    // a companion is connected, orange while the deck is advertising).
+    if (btMode) wifiColor = btLinked ? TFT_CYAN : TFT_ORANGE;
 
     tft.fillCircle(7, STATUS_BAR_HEIGHT / 2, 3, wifiColor);
     tft.fillCircle(18, STATUS_BAR_HEIGHT / 2, 3, serverColor);
 
+    int nameX = 28;
+    if (btMode) {
+        tft.setTextDatum(ML_DATUM);
+        tft.setTextColor(btLinked ? TFT_CYAN : TFT_ORANGE, deckBackgroundColor);
+        tft.drawString("BT", 25, STATUS_BAR_HEIGHT / 2 + 1, 1);
+        nameX = 45;
+    }
+
     tft.setTextColor(TFT_WHITE, deckBackgroundColor);
     tft.setTextDatum(ML_DATUM);
-    tft.drawString(truncateText(currentProfileName, 14), 28, STATUS_BAR_HEIGHT / 2 + 1, 1);
+    tft.drawString(truncateText(currentProfileName, 14), nameX, STATUS_BAR_HEIGHT / 2 + 1, 1);
 
     // Visible HOME back button (tap anywhere on the status bar = home page)
     const int homeBtnW = 46;
@@ -4272,7 +4490,7 @@ void drawStatusBar() {
     tft.setTextColor(TFT_CYAN, deckBackgroundColor);
     tft.drawString("< HOME", SCREEN_WIDTH - 6, STATUS_BAR_HEIGHT / 2 + 1, 1);
 
-    if (wifiConnected) {
+    if (netUp()) {
         String stats = String(cpuPercent) + "% " + String(ramPercent) + "%";
         tft.setTextDatum(MR_DATUM);
         tft.setTextColor(TFT_WHITE, deckBackgroundColor);

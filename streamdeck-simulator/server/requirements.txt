@@ -8,3 +8,4 @@ Pillow>=10.0.0  # rendered profile pages (JPEG for ESP32)
 arabic-reshaper>=3.0.0  # Arabic labels on rendered pages
 python-bidi>=0.5.0  # RTL text on rendered pages
 cryptography>=42.0.0  # self-signed TLS cert for https://nexusdeck
+bleak>=0.22.0  # Bluetooth LE transport (deck control without WiFi)

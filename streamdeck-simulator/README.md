@@ -181,9 +181,13 @@ The Companion Server provides API endpoints for advanced actions.
 {
   "status": "ok",
   "server": "NexusDeck Companion Server",
-  "version": "1.0.0"
+  "version": "2.4.13",
+  "transport": "wifi",
+  "bt": { "connected": false, "phase": "idle" }
 }
 ```
+
+`transport` هي القناة المختارة (`wifi` أو `bt`) — الجهاز يقرأها ويبدّل الاتصال. / `transport` is the selected pipe (`wifi` or `bt`); the deck reads it and switches.
 
 #### `GET /api/system-stats`
 الحصول على موارد النظام / Get system resource usage
@@ -331,6 +335,32 @@ The Companion Server provides API endpoints for advanced actions.
 - **Media Control**: التحكم بالوسائط + تسجيل OBS / Media controls + OBS recording
 - **OBS Studio**: تحكم كامل في OBS (مشاهد، كاميرا، تسجيل) / Full OBS control (scenes, camera, recording)
 - **Productivity**: أدوات الإنتاجية / Productivity apps
+
+---
+
+## 📶 توصيل الجهاز: WiFi أو Bluetooth / Deck transport: WiFi or Bluetooth
+
+الجهاز (ESP32) يتصل بالسيرفر المساعد عبر **WiFi** (الافتراضي) أو عبر **Bluetooth LE** — والتبديل يدوي من الاستوديو فقط.
+
+The deck reaches the companion over **WiFi** (default) or **Bluetooth LE**; you switch manually from the Studio.
+
+1. افتح **System** في الاستوديو ثم قسم **Deck connection**.
+   Open **System → Deck connection** in the Studio.
+2. اختر **Bluetooth**: السيرفر يبدأ البحث عن `NexusDeck-xxxx`، والجهاز يقرأ الاختيار من `/api/health` ويعيد التشغيل على البلوتوث خلال ثوانٍ.
+   Pick **Bluetooth**: the companion scans for `NexusDeck-xxxx`, the deck reads the choice from `/api/health` and restarts into BLE within seconds.
+3. لا يوجد اقتران (no pairing): الاتصال يعمل كقناة بيانات فقط، وكل أوامر `API` تمر كما هي عبر البلوتوث.
+   No pairing is needed — every `API` call travels over the BLE tunnel unchanged.
+4. للرجوع اختر **WiFi (LAN)**، أو أوقف السيرفر المساعد: الجهاز يرجع تلقائياً للـ WiFi إن كانت شبكته متاحة.
+   Switch back with **WiFi (LAN)**, or just quit the companion: the deck falls back to WiFi when its network is reachable.
+
+**ملاحظات / Notes**
+
+- بث الموسيقى يحتاج WiFi دائماً؛ البلوتوث للتحكم فقط (أزرار، بروفايلات، LED، إحصائيات).
+  Music streaming always needs WiFi; Bluetooth carries control only (buttons, profiles, LED, stats).
+- البلوتوث يظهر في شريط الحالة كنقطة **BT** سماوية عند الاتصال وبرتقالية أثناء البحث.
+  The status bar shows a **BT** dot: cyan while connected, orange while advertising.
+- حالة الرابط المباشرة: `GET /api/bt/status`، والتشغيل اليدوي: `POST /api/bt/connect` و`POST /api/bt/disconnect`.
+  Live link state lives at `GET /api/bt/status`; manual control with `POST /api/bt/connect` and `POST /api/bt/disconnect`.
 
 ---
 

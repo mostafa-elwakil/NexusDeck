@@ -30,7 +30,7 @@ CORS(app, origins=['http://localhost:*', 'http://127.0.0.1:*', '127.0.0.1',
                    'https://nexusdeck', 'https://nexusdeck:*'])
 
 # Server configuration
-SERVER_VERSION = '2.4.12'
+SERVER_VERSION = '2.4.13'
 PORT = 8765
 HOST = '0.0.0.0'
 
@@ -892,9 +892,55 @@ def _ha_headers():
     return {'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'}, None
 
 
+# ===== Bluetooth LE transport =====
+# The deck can reach us over BLE instead of WiFi. One bridge instance owns the
+# BLE link; it is started/stopped by the Studio transport toggle and by the
+# persisted setting at boot. Import errors (no bleak in a dev venv) degrade
+# to a clear status message instead of crashing the server.
+_ble_bridge = None
+
+
+def _bt_enabled_setting():
+    return (str(server_settings.get('transport') or 'wifi').strip().lower()
+            in ('bt', 'bluetooth', 'ble'))
+
+
+def _bt_bridge_status():
+    if _ble_bridge is None:
+        return {'enabled': False, 'connected': False, 'phase': 'idle',
+                'device': '', 'address': '', 'fw_tag': '', 'last_rtt_ms': 0.0,
+                'requests': 0, 'errors': 0, 'last_error': ''}
+    return _ble_bridge.status()
+
+
+def _bt_start():
+    """Start (or reuse) the BLE bridge. Returns (ok, message)."""
+    global _ble_bridge
+    if _ble_bridge is None:
+        try:
+            from bt_bridge import BleBridge
+        except Exception as error:
+            log_request('BT', f'bridge unavailable: {error}')
+            return False, f'Bluetooth bridge unavailable: {error}'
+        _ble_bridge = BleBridge(app, logger=lambda msg: log_request('BT', msg))
+    if _ble_bridge.start():
+        return True, 'Bluetooth transport enabled'
+    status = _ble_bridge.status()
+    return False, status.get('last_error') or 'Bluetooth stack unavailable'
+
+
+def _bt_stop():
+    global _ble_bridge
+    if _ble_bridge is not None:
+        _ble_bridge.stop()
+    return True, 'Bluetooth transport disabled'
+
+
 def _public_settings():
     """Server settings safe to expose to browsers (token value never leaves the server)."""
     public = dict(server_settings)
+    public['transport'] = 'bt' if _bt_enabled_setting() else 'wifi'
+    public['bt'] = _bt_bridge_status()
     public['ha_token_configured'] = bool(server_settings.get('ha_token')
                                          or os.getenv('HA_TOKEN', ''))
     public.pop('ha_token', None)
@@ -1183,7 +1229,10 @@ def health_check():
         'server': 'NexusDeck Companion Server',
         'version': SERVER_VERSION,
         'platform': platform.system(),
-        'timestamp': datetime.now().isoformat()
+        'timestamp': datetime.now().isoformat(),
+        # The deck reads this to switch transports (WiFi <-> Bluetooth).
+        'transport': 'bt' if _bt_enabled_setting() else 'wifi',
+        'bt': _bt_bridge_status()
     })
 
 _installed_apps_cache = {'at': 0.0, 'apps': None}
@@ -2658,7 +2707,7 @@ def handle_settings():
                    'show_prayer', 'show_date', 'brightness', 'home_slots',
                    'google_client_id', 'google_client_secret',
                    'gcal_ical_url', 'spotify_client_id', 'spotify_client_secret',
-                   'render_pages'}
+                   'render_pages', 'transport'}
         for key, value in data.items():
             if key == 'home_slots' and isinstance(value, list):
                 cleaned = [str(item).strip() for item in value[:4]
@@ -2671,8 +2720,49 @@ def handle_settings():
         if not server_settings.get('ha_token'):
             server_settings.pop('ha_token', None)
         _persist_server_settings(server_settings)
-        return jsonify({'success': True, 'settings': _public_settings()})
+        bt_message = None
+        if 'transport' in data:
+            if _bt_enabled_setting():
+                _, bt_message = _bt_start()
+            else:
+                _, bt_message = _bt_stop()
+        reply = {'success': True, 'settings': _public_settings()}
+        if bt_message:
+            reply['message'] = bt_message
+        return jsonify(reply)
     return jsonify({'success': True, 'settings': _public_settings()})
+
+
+# ===== Bluetooth LE transport endpoints =====
+@app.route('/api/bt/status', methods=['GET'])
+@rate_limit
+@_require_api_token
+def bt_status():
+    """Live state of the BLE link (used by the Studio transport toggle)."""
+    log_request('GET /api/bt/status')
+    return jsonify({'success': True,
+                    'transport': 'bt' if _bt_enabled_setting() else 'wifi',
+                    'bt': _bt_bridge_status()})
+
+
+@app.route('/api/bt/connect', methods=['POST'])
+@rate_limit
+@_require_api_token
+def bt_connect():
+    """Start the BLE bridge without changing the selected transport."""
+    global server_settings
+    log_request('POST /api/bt/connect')
+    ok, message = _bt_start()
+    return jsonify({'success': ok, 'message': message, 'bt': _bt_bridge_status()}), (200 if ok else 500)
+
+
+@app.route('/api/bt/disconnect', methods=['POST'])
+@rate_limit
+@_require_api_token
+def bt_disconnect():
+    log_request('POST /api/bt/disconnect')
+    ok, message = _bt_stop()
+    return jsonify({'success': ok, 'message': message, 'bt': _bt_bridge_status()})
 
 
 # ===== System: run in background (autostart at login) =====
@@ -3942,6 +4032,9 @@ if __name__ == '__main__':
 
     _ensure_single_instance()
     _ensure_api_token()
+    if _bt_enabled_setting():
+        _ok, _message = _bt_start()
+        print(f'[BT] {_message}')
     https_port = _maybe_start_https()
     if getattr(sys, 'frozen', False) and '--minimized' not in sys.argv:
         import webbrowser
