@@ -237,7 +237,20 @@ inline void begin(const char* name) {
     svc->start();
 
     NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
-    adv->addServiceUUID(kServiceUuid);
+    // The advertised name is what Windows / phones list. NimBLEDevice::init()
+    // only sets the GAP name (invisible until a peer connects) and a name that
+    // does not fit next to the 128-bit UUID ends up in the scan response, which
+    // passive scanners never request - the deck showed up as an unnamed device.
+    // So: name (plus flags) in the primary packet, service UUID in the scan
+    // response where active scanners (bleak, nRF Connect) still find it.
+    NimBLEDevice::setDeviceName(name);
+    NimBLEAdvertisementData advData;
+    advData.setFlags(BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP);
+    advData.setName(name);
+    adv->setAdvertisementData(advData);
+    NimBLEAdvertisementData scanData;
+    scanData.setCompleteServices(NimBLEUUID(kServiceUuid));
+    adv->setScanResponseData(scanData);
     adv->setScanResponse(true);
     adv->setMinPreferred(0x06);
     adv->setMaxPreferred(0x12);

@@ -1008,11 +1008,14 @@ class StudioUI {
             if (wifiBtn) wifiBtn.classList.toggle('is-active', mode === 'wifi');
             if (btBtn) btBtn.classList.toggle('is-active', mode === 'bt');
             if (mode === 'wifi') {
-                line.textContent = 'Transport: WiFi (LAN) — select Bluetooth to use the BLE link';
+                line.textContent = 'Transport: WiFi (LAN) — select Bluetooth to make the BLE link primary';
             } else if (bt.connected) {
                 const rtt = bt.last_rtt_ms ? ` · ${bt.last_rtt_ms} ms` : '';
                 const fw = bt.fw_tag ? ` · ${bt.fw_tag}` : '';
-                line.textContent = `Transport: Bluetooth — connected to ${bt.device || 'deck'}${rtt}${fw}`;
+                const backup = (data.deck && data.deck.wifi_backup)
+                    ? ` · WiFi backup ${data.deck.wifi_backup}`
+                    : ' · WiFi backup down';
+                line.textContent = `Transport: Bluetooth — connected to ${bt.device || 'deck'}${rtt}${fw}${backup}`;
             } else if (bt.phase === 'error' || bt.last_error) {
                 line.textContent = `Transport: Bluetooth — waiting (${bt.last_error || 'link error'})`;
             } else {
@@ -1037,7 +1040,10 @@ class StudioUI {
         const wifi = info.wifi_configured
             ? `WiFi: ${info.wifi_ssid || 'saved'}`
             : 'WiFi: not set';
-        line.textContent = `${name} — up to date · ${wifi} · server ${info.server_url || 'auto'} · ${link} link`;
+        const backup = mode === 'bt'
+            ? (info.wifi_backup ? ` · backup ${info.wifi_backup}` : ' · backup down')
+            : '';
+        line.textContent = `${name} — up to date · ${wifi}${backup} · server ${info.server_url || 'auto'} · ${link} link`;
     }
 
     async loadDeckSettings() {

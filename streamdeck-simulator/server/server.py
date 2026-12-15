@@ -984,16 +984,53 @@ DECK_COMMANDS = {'reboot', 'calibrate_touch'}
 
 def _lan_ip_hint():
     """Best-effort LAN IPv4 of this PC (for the deck's WiFi server URL)."""
-    peer = str(server_settings.get('deck_lan_ip') or '').strip()
-    if peer:
-        # The deck already talked to us from this address: the NIC that owns
-        # that subnet is the one it can reach (VPN adapters never can).
+    # The deck's own WiFi address is the strongest hint: it says which subnet
+    # the deck lives on, so the NIC that owns it is the one it can reach.
+    for peer_key in ('deck_lan_ip', 'deck_wifi_backup'):
+        peer = str(server_settings.get(peer_key) or '').strip()
+        if not peer or peer.startswith('127.'):
+            continue
         try:
             ip = _best_local_ip_for(peer)
         except Exception:
             ip = ''
         if ip:
             return ip
+    ip = _default_route_ip()
+    # A VPN adapter (Kaspersky, NordVPN, ...) wins the default-route probe on
+    # some machines, and the deck can never reach that address. Prefer a plain
+    # 192.168.x LAN address when one exists.
+    if ip and not ip.startswith('192.168.'):
+        for candidate in _local_ipv4_addresses():
+            if candidate.startswith('192.168.') and not candidate.startswith('192.168.56.'):
+                return candidate
+    return ip
+
+
+def _local_ipv4_addresses():
+    """Every IPv4 address on this machine (best effort, no hard dependency)."""
+    found = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = str(info[4][0])
+            if ip not in found:
+                found.append(ip)
+    except Exception:
+        pass
+    try:
+        import psutil
+        for addrs in psutil.net_if_addrs().values():
+            for addr in addrs:
+                if getattr(addr, 'family', None) == socket.AF_INET:
+                    ip = str(addr.address)
+                    if ip not in found:
+                        found.append(ip)
+    except Exception:
+        pass
+    return found
+
+
+def _default_route_ip():
     try:
         probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
@@ -1040,6 +1077,8 @@ def _deck_status():
         'pending': applied < rev,
         'wifi_configured': bool(server_settings.get('deck_wifi_ssid')),
         'wifi_ssid': str(server_settings.get('deck_wifi_ssid') or ''),
+        # Last address the deck reported for its Bluetooth-mode LAN backup.
+        'wifi_backup': str(server_settings.get('deck_wifi_backup') or ''),
         'server_url': _deck_server_url(),
         'server_url_saved': bool(server_settings.get('deck_server_url')),
         'brightness': int(server_settings.get('brightness', 100) or 100),
@@ -1443,6 +1482,16 @@ def health_check():
         server_settings.pop('deck_wifi_cleared', None)
         _persist_server_settings(server_settings)
 
+    # Bluetooth is the primary pipe, so the deck keeps its WiFi link warm as a
+    # backup and reports that address on every health call. The Studio shows it
+    # so "Bluetooth only" never looks like "no network at all".
+    backup = str(request.headers.get('X-Deck-Wifi-Backup') or '').strip()
+    if request.headers.get('X-NexusDeck-Client') == 'esp32' and backup:
+        backup = '' if backup == '0' else backup
+        if server_settings.get('deck_wifi_backup') != backup:
+            server_settings['deck_wifi_backup'] = backup
+            _persist_server_settings(server_settings)
+
     return jsonify({
         'status': 'ok',
         'server': 'NexusDeck Companion Server',
@@ -1451,6 +1500,9 @@ def health_check():
         'timestamp': datetime.now().isoformat(),
         # The deck reads this to switch transports (WiFi <-> Bluetooth).
         'transport': 'bt' if _bt_enabled_setting() else 'wifi',
+        # LAN address the deck should use for its WiFi backup; the deck adopts it
+        # only when it sits on its own subnet.
+        'server_url': _deck_server_url(),
         'profile_hash': _profile_hash(),
         'deck': _deck_status(),
         'bt': _bt_bridge_status()

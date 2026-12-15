@@ -51,6 +51,11 @@ bool btLinked = false;
 // btFallback: WiFi was unavailable at boot, so the BLE link was started as a
 // rescue path. It is not persisted: the next boot tries WiFi again.
 bool btFallback = false;
+// When a new BLE link comes up the companion still has to exchange the MTU and
+// subscribe to notifications; a request fired in that window is never answered
+// and blocks the touch loop for the whole timeout.
+unsigned long btReadyAt = 0;
+inline bool btSettling() { return btLinked && (int32_t)(btReadyAt - millis()) > 0; }
 
 inline bool netUp() { return wifiConnected || btLinked; }
 // Only use the BLE pipe when Bluetooth is the selected transport. The link is
@@ -245,27 +250,28 @@ private:
         return s;
     }
 
-    int perform(const char* method, const String& body) {
-        _bt = _forceBt || (!_forceWifi && useBt());
-        if (_bt) {
-            String reqHeaders;
-            for (uint8_t i = 0; i < _hdrCount; i++) {
-                reqHeaders += _hdrName[i];
-                reqHeaders += ": ";
-                reqHeaders += _hdrVal[i];
-                reqHeaders += "\r\n";
-            }
-            // BLE is reliable but slower than WiFi (chunked notifications, ~0.5-
-            // 1 s round trip for a profile-sized payload) and some endpoints do
-            // real network work (/api/home-info), so give the request a floor
-            // instead of the short WiFi timeouts.
-            uint16_t btTimeout = _timeout < 6000 ? 6000 : _timeout;
-            _status = btlink::httpRequest(method, _path, reqHeaders, body,
-                                          _respHeaders, _respBody, btTimeout);
-            return _status;
+    // One request over the BLE tunnel: the companion runs the same endpoint
+    // locally and sends the reply back.
+    int performBt(const char* method, const String& body) {
+        String reqHeaders;
+        for (uint8_t i = 0; i < _hdrCount; i++) {
+            reqHeaders += _hdrName[i];
+            reqHeaders += ": ";
+            reqHeaders += _hdrVal[i];
+            reqHeaders += "\r\n";
         }
+        // BLE is reliable but slower than WiFi (chunked notifications, ~0.5-
+        // 1 s round trip for a profile-sized payload) and some endpoints do
+        // real network work (/api/home-info), so give the request a floor
+        // instead of the short WiFi timeouts.
+        uint16_t btTimeout = _timeout < 6000 ? 6000 : _timeout;
+        return btlink::httpRequest(method, _path, reqHeaders, body,
+                                   _respHeaders, _respBody, btTimeout);
+    }
 
-        if (!wifiConnected) { _status = -1; return _status; }
+    // One request straight over the LAN.
+    int performWifi(const char* method, const String& body) {
+        if (!wifiConnected) return -1;
 
         HTTPClient client;
         client.setTimeout(_timeout);
@@ -280,8 +286,8 @@ private:
         const uint8_t kCollectCount = (uint8_t)(sizeof(kCollect) / sizeof(kCollect[0]));
         client.collectHeaders(kCollect, kCollectCount);
         for (uint8_t i = 0; i < _hdrCount; i++) client.addHeader(_hdrName[i], _hdrVal[i]);
-        _status = (strcmp(method, "GET") == 0) ? client.GET() : client.POST(body);
-        if (_status > 0) {
+        int code = (strcmp(method, "GET") == 0) ? client.GET() : client.POST(body);
+        if (code > 0) {
             _respBody = client.getString();
             _respHeaders = "";
             for (uint8_t i = 0; i < kCollectCount; i++) {
@@ -295,6 +301,37 @@ private:
             }
         }
         client.end();
+        return code;
+    }
+
+    int perform(const char* method, const String& body) {
+        const bool get = (strcmp(method, "GET") == 0);
+        _bt = _forceBt || (!_forceWifi && useBt());
+        _status = _bt ? performBt(method, body) : performWifi(method, body);
+
+        // Bluetooth is the primary pipe and WiFi the backup (the reverse on a
+        // LAN deck). When the selected link stays silent, an idempotent GET is
+        // retried on the other one instead of reporting the deck offline. POSTs
+        // are never retried: a reply lost on the way back must not replay a
+        // button action.
+        if (_status > 0 || !get) return _status;
+        if (_bt && !_forceBt && wifiConnected) {
+            _respHeaders = "";
+            _respBody = "";
+            _status = performWifi(method, body);
+            if (_status > 0) {
+                _bt = false;
+                Serial.println("Bluetooth silent - answered over the WiFi backup");
+            }
+        } else if (!_bt && !_forceWifi && btlink::connected() && btActive()) {
+            _respHeaders = "";
+            _respBody = "";
+            _status = performBt(method, body);
+            if (_status > 0) {
+                _bt = true;
+                Serial.println("WiFi silent - answered over the Bluetooth link");
+            }
+        }
         return _status;
     }
 
@@ -586,6 +623,7 @@ Button homePomo;
 
 // ===== Function Declarations =====
 void setupWiFi();
+void serviceBackupWifi();
 void openSetupPortal();
 void drawSetupQR();
 void setupDisplay();
@@ -678,7 +716,7 @@ String homeClockHM();
 
 // Build tag shown on the boot screen + Serial so the flashed version is
 // visible on the device itself (no serial monitor needed to tell versions).
-const char* FW_TAG = "touch-v17-ble";
+const char* FW_TAG = "touch-v20-ble";
 
 // Bluetooth name shown to phones / the companion app. Fixed on purpose: the
 // companion scans for this exact name, and the user asked to see "NaxusKey"
@@ -856,6 +894,8 @@ void loop() {
     bool wasBtLinked = btLinked;
     btLinked = btlink::connected();
     btlink::loop();
+    // Keep the LAN backup warm while Bluetooth is the selected transport.
+    serviceBackupWifi();
     // The boot-time sync runs before the companion has connected, so a fresh
     // BLE link has to pull the profile (and presets) by itself. Wait a moment
     // first: right after the link comes up the companion is still finishing
@@ -863,7 +903,8 @@ void loop() {
     // times out (measured: a 5 s freeze, then a 267 ms sync).
     static unsigned long btSyncAt = 0;
     if (btLinked && !wasBtLinked && btActive()) {
-        btSyncAt = millis() + 1500;
+        btReadyAt = millis() + 2500;
+        btSyncAt = btReadyAt;
     }
     if (btLinked && btSyncAt && millis() >= btSyncAt) {
         btSyncAt = 0;
@@ -1189,7 +1230,7 @@ void loop() {
     const unsigned long syncEvery = serverAvailable
         ? (unsigned long)(btActive() ? SYNC_INTERVAL_BT : SYNC_INTERVAL)
         : (unsigned long)10000;
-    if (netUp() && !touchDown && millis() - lastTouchActivity > 800 &&
+    if (netUp() && !btSettling() && !touchDown && millis() - lastTouchActivity > 800 &&
         (currentTime - lastSyncTime > syncEvery)) {
         syncProfile();
         lastSyncTime = currentTime;
@@ -1527,9 +1568,21 @@ void setupWiFi() {
     // link is the pipe; WiFi (only if credentials were saved earlier) is a
     // silent fallback so the Studio can switch the deck back to LAN.
     if (btMode) {
-        Serial.println("Bluetooth transport: skipping WiFi setup");
+        // Bluetooth is the primary pipe and WiFi is only the backup. The link is
+        // still warmed up here (never blocking, never a portal) so the deck can
+        // answer over LAN whenever the companion is not attached - and comes
+        // back to Bluetooth the moment it is.
         WiFi.mode(WIFI_STA);
-        WiFi.begin();   // no-op when no credentials are stored
+        String backupSsid = prefGetString("wifi_ssid");
+        if (backupSsid.length() > 0) {
+            if (!btlink::enabled()) WiFi.setSleep(false);
+            WiFi.setTxPower(WIFI_POWER_11dBm);
+            WiFi.begin(backupSsid.c_str(), prefGetString("wifi_pass").c_str());
+            Serial.printf("Bluetooth transport: WiFi backup \"%s\" warming up\n",
+                          backupSsid.c_str());
+        } else {
+            Serial.println("Bluetooth transport: no saved WiFi (Bluetooth only)");
+        }
         return;
     }
 
@@ -2903,6 +2956,75 @@ bool btlinkRecover() {
     return true;
 }
 
+// Ask the companion (over Bluetooth) which LAN address the deck should use and
+// adopt it when it is on the deck's own subnet. The address saved on the deck
+// can point at an old network - or at a VPN adapter the deck can never reach -
+// and the companion is the only side that knows the real LAN address.
+bool adoptLanServerUrl() {
+    if (!btlink::connected()) return false;
+    DeckHttp probe;
+    probe.useBluetoothOnly();
+    espHttpBegin(probe, String(SERVER_URL) + "/api/health");
+    probe.setTimeout(4000);
+    if (probe.GET() != 200) {
+        probe.end();
+        return false;
+    }
+    String body = probe.getString();
+    probe.end();
+    String url = jsonStringField(body, "server_url");
+    url.trim();
+    if (url.length() == 0 || url == SERVER_URL) return false;
+    if (!sameSubnetAsDeck(url)) {
+        Serial.printf("Companion URL %s is on another subnet - ignored\n", url.c_str());
+        return false;
+    }
+    saveIP(url);
+    Serial.printf("LAN server adopted from the companion: %s\n", url.c_str());
+    return true;
+}
+
+// Bluetooth is the selected transport, so WiFi is only a backup: keep its link
+// state fresh and rejoin the saved network when the AP comes back. Without this
+// a deck in Bluetooth mode looks offline during the seconds the companion is
+// away, even though the LAN server is reachable.
+void serviceBackupWifi() {
+    static unsigned long lastCheck = 0;
+    static unsigned long lastRetry = 0;
+    if (!btActive()) return;
+    unsigned long now = millis();
+    if (now - lastCheck < 2000UL) return;
+    lastCheck = now;
+
+    bool up = (WiFi.status() == WL_CONNECTED);
+    // Status changes are the only way to see why a backup link stays down
+    // (wrong password, 5 GHz-only AP, SSID typo) without a laptop attached.
+    static int lastStatus = -1;
+    int st = (int)WiFi.status();
+    if (st != lastStatus) {
+        lastStatus = st;
+        Serial.printf("WiFi backup status=%d%s\n", st,
+                      up ? "" : " (not connected)");
+    }
+    if (up != wifiConnected) {
+        wifiConnected = up;
+        if (up) {
+            Serial.printf("WiFi backup up: %s\n", WiFi.localIP().toString().c_str());
+            adoptLanServerUrl();
+        } else {
+            Serial.println("WiFi backup down (Bluetooth keeps the deck online)");
+        }
+        if (!anyOverlayActive()) drawStatusBar();
+    }
+    if (up || now - lastRetry < 60000UL) return;
+    String ssid = prefGetString("wifi_ssid");
+    if (ssid.length() == 0) return;
+    lastRetry = now;
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(ssid.c_str(), prefGetString("wifi_pass").c_str());
+    Serial.printf("WiFi backup: rejoining \"%s\"\n", ssid.c_str());
+}
+
 void syncProfile(bool forceProfile) {
     if (!netUp()) return;
 
@@ -2931,6 +3053,9 @@ void syncProfile(bool forceProfile) {
     // Tell the server which device-settings revision is already running, so
     // the Studio can show "applied" instead of "pending".
     http.addHeader("X-Deck-Settings-Rev", String(appliedDeckRev));
+    // And whether the LAN fallback link is usable right now (Bluetooth is the
+    // primary pipe), so the Studio can show it next to the transport.
+    http.addHeader("X-Deck-Wifi-Backup", wifiConnected ? WiFi.localIP().toString() : String("0"));
     int httpCode = http.GET();
 
     if (httpCode == 401) {
@@ -3057,7 +3182,7 @@ void updateWidgets() {
     // request is a window where touch input is blind. Poll far less often over
     // Bluetooth, and never while a finger is on the panel or just lifted.
     const unsigned long statsEvery = btActive() ? 30000UL : 5000UL;
-    if (netUp() && !touchDown && millis() - lastTouchActivity > 800 &&
+    if (netUp() && !btSettling() && !touchDown && millis() - lastTouchActivity > 800 &&
         millis() - lastStatsFetch >= statsEvery) {
         updateSystemStats();
         lastStatsFetch = millis();

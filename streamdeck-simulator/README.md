@@ -353,6 +353,10 @@ The deck reaches the companion over **WiFi** (default) or **Bluetooth LE**; you 
 4. للرجوع اختر **WiFi (LAN)**، أو أوقف السيرفر المساعد: الجهاز يرجع تلقائياً للـ WiFi إن كانت شبكته متاحة.
    Switch back with **WiFi (LAN)**, or just quit the companion: the deck falls back to WiFi when its network is reachable.
 
+**البلوتوث هو النقل الأساسي وWiFi خط احتياطي:** بعد اختيار Bluetooth يبقى الجهاز مبحِراً باسم `NaxusKey`، ويُبقي شبكته المحلية جاهزة في الخلفية (بدون بوابة إعداد وبدون رسائل على الشاشة). كل طلب يخرج عبر البلوتوث ما دام الكومبانيون متصلاً، وإن غاب يُنفَّذ الطلب نفسه عبر WiFi تلقائياً، ويعود إلى البلوتوث فور عودته. وإذا تعذّر الاتصال بـ WiFi يعمل الجهاز بالبلوتوث وحده.
+
+**Bluetooth is the primary transport, WiFi the backup:** once Bluetooth is selected the deck keeps advertising `NaxusKey` and keeps its LAN link warm in the background (no setup portal, no splash messages). Every request goes over Bluetooth while the companion is attached; when it is gone the same request is served over WiFi automatically, and the deck returns to Bluetooth as soon as it is back. If WiFi cannot join, the deck simply runs on Bluetooth alone.
+
 ### ⚙️ إعدادات الجهاز من الاستوديو / Deck settings from the Studio
 
 قسم **Deck settings** في لوحة System يضبط الجهاز نفسه — ويصل عبر WiFi أو البلوتوث على السواء، بدون بوابة إعداد ولا كابل USB:
@@ -381,6 +385,8 @@ The values ride as `X-Deck-*` headers on the deck's own `/api/get-profile` reply
   The status bar shows a **BT** dot: cyan while connected, orange while advertising.
 - حالة الرابط المباشرة: `GET /api/bt/status`، والتشغيل اليدوي: `POST /api/bt/connect` و`POST /api/bt/disconnect`.
   Live link state lives at `GET /api/bt/status`; manual control with `POST /api/bt/connect` and `POST /api/bt/disconnect`.
+- في وضع البلوتوث يعرض الاستوديو عنوان الخط الاحتياطي (WiFi backup) بجانب النقل، ويُرسله الجهاز مع كل فحص صحة، فتعرف فوراً إن كانت الشبكة الاحتياطية جاهزة أم لا.
+  In Bluetooth mode the Studio shows the backup address (`WiFi backup`) next to the transport; the deck reports it on every health call, so it is obvious whether the LAN fallback is ready.
 - إذا تغيّر عنوان السيرفر (شبكة أو راوتر جديد) والجهاز على WiFi: لا يفتح بوابة الإعداد، بل يسأل `NaxusKey` عن العنوان الصحيح ويتبنّاه إن كان على نفس الشبكة، ويبقى قابلاً للتحكم عبر البلوتوث حتى تعود WiFi.
   If the deck is on WiFi and the server address went stale (new network/router), it no longer drops into the setup portal: it asks `NaxusKey` for the address, adopts it when it belongs to its own subnet, and stays controllable over Bluetooth until WiFi answers again.
 
