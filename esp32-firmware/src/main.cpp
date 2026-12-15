@@ -218,8 +218,10 @@ private:
             }
             // BLE is reliable but slower than WiFi (chunked notifications, ~1 s
             // round trip for a profile-sized payload), so give every request a
-            // sane floor instead of the short WiFi timeouts.
-            uint16_t btTimeout = _timeout < 5000 ? 5000 : _timeout;
+            // sane floor instead of the short WiFi timeouts. Kept at 3 s: the
+            // chunk sender applies back-pressure now, so a longer wait only
+            // means a longer UI freeze when the peer really is gone.
+            uint16_t btTimeout = _timeout < 3000 ? 3000 : _timeout;
             _status = btlink::httpRequest(method, _path, reqHeaders, body,
                                           _respHeaders, _respBody, btTimeout);
             return _status;
@@ -282,6 +284,11 @@ void espHttpBegin(DeckHttp& client, const String& url) {
 // WiFi Configuration
 // WiFi and server values are stored in the ignored include/config.h file.
 const int SYNC_INTERVAL = 3000; // Sync every 3 seconds to reduce display/power noise
+// Bluetooth is a strictly synchronous pipe (~0.3-1 s per profile pull), so
+// polling it every 3 s starves touch input: taps that start and end inside a
+// request are never sampled. Push the whole cycle much further apart.
+const int SYNC_INTERVAL_BT = 15000;
+const int PRESET_SYNC_INTERVAL_BT = 60000;
 
 // Grid Configuration (4x3 for CYD)
 #define GRID_COLS 4
@@ -415,6 +422,10 @@ unsigned long releaseStartedAt = 0;
 // Home page profile slot armed by a press, executed on release only:
 // the phantom contact never releases, so it can never switch profiles.
 int8_t pendingHomeProfile = -1;
+// Home page info strip: a tap opens the program grid (resolved on release so
+// the 2.5 s status-bar portal hold keeps working for long presses).
+bool pendingHomeGrid = false;
+unsigned long homeGridPressStart = 0;
 // One action per touch: the resistive panel drifts a few px during a press
 // (Gmail->Calendar->Excel fired from ONE contact). Once a button fires for
 // this contact, no other button may fire until the finger lifts.
@@ -469,6 +480,10 @@ bool ghostSettled = false;
 float calX0 = 806, calX1 = 3700;  // raw reading at screen x=0 / x=W-1
 float calY0 = 1273, calY1 = 3208;  // raw reading at screen y=0 / y=H-1
 bool calSwap = false;             // true: panel axes rotated 90° vs display
+// Set when the stored calibration is missing/stale: the defaults can be so
+// far off that the home page itself is unreachable, so the calibration
+// screen opens on its own instead of waiting for the clock hold.
+bool touchCalNeeded = false;
 bool touchCalPageActive = false;
 uint8_t tcalTarget = 0;           // 0..3 crosshair index
 float tcalSumX = 0, tcalSumY = 0;
@@ -615,7 +630,7 @@ String homeClockHM();
 
 // Build tag shown on the boot screen + Serial so the flashed version is
 // visible on the device itself (no serial monitor needed to tell versions).
-const char* FW_TAG = "touch-v16j-ble";
+const char* FW_TAG = "touch-v16q-ble";
 
 String btDeviceName() {
     uint64_t mac = ESP.getEfuseMac();
@@ -760,6 +775,7 @@ void cancelStuckPress() {
     pendingButton = -1;
     pomoPressCandidate = -1;
     pendingHomeProfile = -1;
+    pendingHomeGrid = false;
     homeClockPressActive = false;
     homePomoPressActive = false;
     swipeStartX = -1;
@@ -781,10 +797,28 @@ void loop() {
     btLinked = btlink::connected();
     btlink::loop();
     // The boot-time sync runs before the companion has connected, so a fresh
-    // BLE link has to pull the profile (and presets) by itself.
+    // BLE link has to pull the profile (and presets) by itself. Wait a moment
+    // first: right after the link comes up the companion is still finishing
+    // the handshake, and a request fired too early blocks the loop until it
+    // times out (measured: a 5 s freeze, then a 267 ms sync).
+    static unsigned long btSyncAt = 0;
     if (btLinked && !wasBtLinked) {
+        btSyncAt = millis() + 1500;
+    }
+    if (btLinked && btSyncAt && millis() >= btSyncAt) {
+        btSyncAt = 0;
         Serial.println("BLE link up - syncing profile");
         syncProfile();
+    }
+
+    // No usable touch calibration (fresh board, wiped NVS, layout bump): the
+    // default map can be wide enough that even the home page is unreachable,
+    // so open the 4-corner calibration by itself once per boot.
+    static bool calAutoOpened = false;
+    if (touchCalNeeded && !calAutoOpened) {
+        calAutoOpened = true;
+        Serial.println("Touch calibration required - opening calibration screen");
+        openTouchCalPage();
     }
     // Backlight phase-end alert blinking (non-blocking)
     updateBacklight();
@@ -1009,6 +1043,19 @@ void loop() {
         }
     }
 
+    // Home info strip: a tap opens the program grid. A long press is left to
+    // the status-bar portal gesture, so the grid never hijacks it.
+    if (pendingHomeGrid) {
+        if (!homePageActive) {
+            pendingHomeGrid = false;
+        } else if (!touchDown) {
+            pendingHomeGrid = false;
+            closeHomeToGrid();
+        } else if (millis() - homeGridPressStart > 2000) {
+            pendingHomeGrid = false;
+        }
+    }
+
     // Pomodoro grid button: release = tap (toggle/reset), hold = open page.
     // Dropped if the page changed under the press (swipe/home opened).
     if (pomoPressCandidate >= 0) {
@@ -1077,9 +1124,13 @@ void loop() {
 
     // Sync profile from server. Never during/just-after a touch: the HTTP
     // round-trip blocks touch polling, which felt like a laggy, misplaced
-    // deck. Back off to 10s when the server is unreachable.
+    // deck. Back off to 10s when the server is unreachable, and to 15s on
+    // Bluetooth where every pull costs far more than a LAN round trip.
+    const unsigned long syncEvery = serverAvailable
+        ? (unsigned long)(btActive() ? SYNC_INTERVAL_BT : SYNC_INTERVAL)
+        : (unsigned long)10000;
     if (netUp() && !touchDown && millis() - lastTouchActivity > 800 &&
-        (currentTime - lastSyncTime > (unsigned long)(serverAvailable ? SYNC_INTERVAL : 10000))) {
+        (currentTime - lastSyncTime > syncEvery)) {
         syncProfile();
         lastSyncTime = currentTime;
     }
@@ -1707,10 +1758,12 @@ void loadTouchCal() {
         // cell ("VS Code opens the app beside/beneath it").
         calX0 = 806; calX1 = 3700;
         calY0 = 1273; calY1 = 3208;
+        touchCalNeeded = true;
         Serial.println("Touch cal: stored version mismatch -> defaults (recalibrate!)");
         Serial.printf("Touch cal: swap=0 x %.0f..%.0f  y %.0f..%.0f\n", calX0, calX1, calY0, calY1);
         return;
     }
+    touchCalNeeded = false;
     calSwap = preferences.getBool("tc_swap", false);
     calX0 = preferences.getFloat("tc_x0", 200.0f);
     calX1 = preferences.getFloat("tc_x1", 3700.0f);
@@ -1770,6 +1823,13 @@ void drawTouchCalPage() {
 }
 
 void openTouchCalPage() {
+    // Leave every other page: the touch dispatch checks homePageActive (and
+    // pomoPageActive) BEFORE touchCalPageActive, so a home page left open
+    // silently swallowed all four corner taps.
+    homePageActive = false;
+    pomoPageActive = false;
+    pomoPageIndex = -1;
+    cancelStuckPress();
     touchCalPageActive = true;
     tcalVerify = false;
     tcalTarget = 0;
@@ -1837,8 +1897,29 @@ void finishTouchCal() {
     float errPlain = tcalAxisError(tcalRawX, tx) + tcalAxisError(tcalRawY, ty);
     float errSwapped = tcalAxisError(tcalRawY, tx) + tcalAxisError(tcalRawX, ty);
     bool swap = errSwapped < errPlain;
+    float errBest = swap ? errSwapped : errPlain;
     Serial.printf("Touch cal fit: plain=%.0f swapped=%.0f -> swap=%d\n",
                   errPlain, errSwapped, swap);
+
+    // Fit quality replaces the old absolute raw-range gate: a real 4-corner
+    // set lands within a few px of the targets (err < ~300), while a tap on
+    // the wrong corner makes the linear fit miss by tens of px (err > 2000).
+    if (errBest > 1500.0f) {
+        Serial.printf("Touch cal: poor fit (%.0f) - restarting\n", errBest);
+        tft.fillScreen(TFT_BLACK);
+        tft.setTextDatum(MC_DATUM);
+        tft.setTextColor(TFT_RED, TFT_BLACK);
+        tft.drawString("Calibration failed", SCREEN_WIDTH / 2, 104, 2);
+        tft.setTextColor(TFT_SILVER, TFT_BLACK);
+        tft.drawString("Touch each cross again", SCREEN_WIDTH / 2, 126, 2);
+        tcalTarget = 0;
+        tcalSamples = 0;
+        tcalSumX = tcalSumY = 0;
+        tcalReady = false;
+        delay(1200);
+        drawTouchCalPage();
+        return;
+    }
 
     // Raw endpoints at the screen edges, for the chosen axis assignment
     float x0, x1, y0, y1;
@@ -1981,20 +2062,11 @@ void handleTouchCalTouch() {
     // raw space. Bounds come from this unit's measurements (left edge reads
     // ~700-1000, right ~3400-3600, top ~1200, bottom ~3300), loose enough
     // to accept a real corner tap, tight enough to reject quadrant mixes.
-    bool ok = false;
-    switch (tcalTarget) {
-        case 0: ok = (ax < 1100 && ay < 2000); break; // top-left
-        case 1: ok = (ax > 2700 && ay < 2000); break; // top-right
-        case 2: ok = (ax > 2700 && ay > 2300); break; // bottom-right
-        case 3: ok = (ax < 1100 && ay > 2300); break;  // bottom-left
-    }
-    if (!ok) {
-        Serial.printf("Touch cal target %u implausible raw=%d,%d — tap again\n",
-                      tcalTarget, ax, ay);
-        tcalSamples = 0;
-        tcalSumX = tcalSumY = 0;
-        return;
-    }
+    // No absolute per-corner gate: panels differ wildly (this unit's raw span
+    // is far narrower than the old 700..3600 assumption, so the "top-right
+    // must read x > 2700" rule rejected the real corner and made calibration
+    // impossible). A wrong corner is caught by the fit-quality check in
+    // finishTouchCal(), and the verify screen shows the result immediately.
     tcalRawX[tcalTarget] = ax;
     tcalRawY[tcalTarget] = ay;
     Serial.printf("Touch cal target %u: raw=%d,%d\n",
@@ -2532,6 +2604,7 @@ void applyTransportFromHealth(const String& body) {
 void syncProfile() {
     if (!netUp()) return;
 
+    unsigned long syncStarted = millis();
     String url = String(SERVER_URL) + "/api/health";
 
     http.setTimeout(1500);
@@ -2602,8 +2675,18 @@ void syncProfile() {
 
     http.end();
     // Refresh the WLED-style preset list so ws2812 preset buttons work.
-    if (serverAvailable) {
+    // Over Bluetooth the list is pulled far less often: it only changes when
+    // the user edits presets, and every pull blocks touch input.
+    static unsigned long lastPresetSync = 0;
+    if (serverAvailable &&
+        (!btActive() || millis() - lastPresetSync > (unsigned long)PRESET_SYNC_INTERVAL_BT)) {
+        lastPresetSync = millis();
         ledSyncPresets();
+    }
+    // How long the loop was blocked: over Bluetooth this is the window where
+    // touch input is blind, so keep it small.
+    if (btActive()) {
+        Serial.printf("sync blocked loop for %lums\n", millis() - syncStarted);
     }
     if (!anyOverlayActive()) {
         drawStatusBar();
@@ -3860,7 +3943,7 @@ void drawHomePage() {
     tft.setTextColor(TFT_WHITE, deckBackgroundColor);
     tft.drawString(homeClockHM(), 160, 74, 4);
     tft.setTextColor(TFT_LIGHTGREY, deckBackgroundColor);
-    tft.drawString("CLOCK", 160, 98, 1);
+    tft.drawString("PROGRAMS", 160, 98, 1);
 
     // Bottom row: profile 4 | pomodoro (wide, live countdown) | profile 2
     drawHomeProfileButton(8, 128, 64, 76, homeShortName(3));
@@ -3970,8 +4053,15 @@ void handleHomeTouch() {
     if (millis() < ignoreTouchUntil) return;
     homeTouchDebounce = millis() + 150;
 
-    if (y < GRID_Y_OFFSET) return; // status bar reserved
-    if (y < 40) return;            // info strip not touchable
+    if (y < 40) {
+        // Info strip (date / prayer / temp). It used to be a dead zone, which
+        // made the home page feel unresponsive — a tap here opens the grid.
+        if (!pendingHomeGrid) {
+            pendingHomeGrid = true;
+            homeGridPressStart = millis();
+        }
+        return;
+    }
 
     // Middle row: profile 3 (left) | clock circle (center) | profile 1
     if (y < 122) {

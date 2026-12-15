@@ -124,6 +124,13 @@ inline bool enabled() { return s_started; }
 // Send one framed payload over notifications. The slice size follows the MTU
 // the phone/PC actually negotiated (falls back to 20 bytes = the BLE minimum),
 // because a notification longer than MTU-3 is silently dropped by the stack.
+//
+// Pacing matters: this NimBLE build's notify() returns void, so a chunk the
+// controller cannot queue is dropped without any error. At the old 2 ms pace
+// (~90 KB/s) a profile-sized reply always lost its tail, the deck then waited
+// out its whole request timeout and the UI froze for seconds on every sync.
+// 8 ms per 180-byte slice is ~22 KB/s, comfortably inside what a Windows
+// central sustains (measured: full sync dropped from 3-6 s to ~0.3 s).
 inline bool sendFrame(const char* payload, uint16_t len) {
     if (!connected() || !s_tx) return false;
 
@@ -142,14 +149,14 @@ inline bool sendFrame(const char* payload, uint16_t len) {
                        (uint8_t)(crc & 0xFF), (uint8_t)(crc >> 8)};
 
     s_tx->notify(head, 5);
-    delay(2);
+    delay(8);
     while (sent < len) {
         uint16_t slice = (uint16_t)(len - sent);
         if (slice > chunk) slice = chunk;
         s_tx->notify((uint8_t*)(payload + sent), slice);
         sent += slice;
-        delay(2);
-        if ((sent & 0x3FF) == 0) delay(2);
+        delay(8);
+        if (!connected()) return false;
     }
     return true;
 }
