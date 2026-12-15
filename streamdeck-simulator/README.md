@@ -355,6 +355,8 @@ The deck reaches the companion over **WiFi** (default) or **Bluetooth LE**; you 
 
 **ملاحظات / Notes**
 
+- بدون شبكة WiFi؟ من بوابة `NexusDeck-Setup` علّم **Use Bluetooth instead of WiFi** واضغط Save — الجهاز يعيد التشغيل على البلوتوث فوراً. وإن فشل الاتصال بـ WiFi عند الإقلاع فسيفتح البلوتوث تلقائياً كخط إنقاذ.
+  No WiFi at all? In the `NexusDeck-Setup` portal tick **Use Bluetooth instead of WiFi** and press Save — the deck reboots straight into BLE. If WiFi fails at boot it also starts Bluetooth automatically as a rescue link.
 - بث الموسيقى يحتاج WiFi دائماً؛ البلوتوث للتحكم فقط (أزرار، بروفايلات، LED، إحصائيات).
   Music streaming always needs WiFi; Bluetooth carries control only (buttons, profiles, LED, stats).
 - البلوتوث يظهر في شريط الحالة كنقطة **BT** سماوية عند الاتصال وبرتقالية أثناء البحث.

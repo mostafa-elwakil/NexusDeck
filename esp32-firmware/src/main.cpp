@@ -48,9 +48,13 @@ bool wifiConnected = false;
 bool serverAvailable = false;
 bool btMode = false;
 bool btLinked = false;
+// btFallback: WiFi was unavailable at boot, so the BLE link was started as a
+// rescue path. It is not persisted: the next boot tries WiFi again.
+bool btFallback = false;
 
 inline bool netUp() { return wifiConnected || btLinked; }
-inline bool useBt() { return btMode && btLinked; }
+inline bool useBt() { return btlink::connected(); }
+inline bool btActive() { return btMode || btFallback || btlink::enabled(); }
 // MP3 player state (used by loop() and loadSettings())
 bool musicPageActive = false;
 unsigned long musicOpenedAt = 0;
@@ -212,8 +216,12 @@ private:
                 reqHeaders += _hdrVal[i];
                 reqHeaders += "\r\n";
             }
+            // BLE is reliable but slower than WiFi (chunked notifications, ~1 s
+            // round trip for a profile-sized payload), so give every request a
+            // sane floor instead of the short WiFi timeouts.
+            uint16_t btTimeout = _timeout < 5000 ? 5000 : _timeout;
             _status = btlink::httpRequest(method, _path, reqHeaders, body,
-                                          _respHeaders, _respBody, _timeout);
+                                          _respHeaders, _respBody, btTimeout);
             return _status;
         }
 
@@ -607,7 +615,7 @@ String homeClockHM();
 
 // Build tag shown on the boot screen + Serial so the flashed version is
 // visible on the device itself (no serial monitor needed to tell versions).
-const char* FW_TAG = "touch-v16g-ble";
+const char* FW_TAG = "touch-v16j-ble";
 
 String btDeviceName() {
     uint64_t mac = ESP.getEfuseMac();
@@ -769,8 +777,15 @@ void cancelStuckPress() {
 
 void loop() {
     // BLE control link: keep advertising alive and publish the link state.
+    bool wasBtLinked = btLinked;
     btLinked = btlink::connected();
     btlink::loop();
+    // The boot-time sync runs before the companion has connected, so a fresh
+    // BLE link has to pull the profile (and presets) by itself.
+    if (btLinked && !wasBtLinked) {
+        Serial.println("BLE link up - syncing profile");
+        syncProfile();
+    }
     // Backlight phase-end alert blinking (non-blocking)
     updateBacklight();
     // Non-blocking buzzer sequences + MP3 streaming pump
@@ -1238,6 +1253,20 @@ void drawSetupQR() {
     drawQRCode(wifiQR, 12, 44, 4); // 37x37 modules * 4 = 148px
 }
 
+// ===== Setup portal: Bluetooth opt-in =====
+// Ticking the checkbox and pressing Save reboots the deck straight into the BLE
+// link, so a deck with no reachable WiFi is never stuck in the portal.
+// The flag is only persisted here: the restart happens after the portal
+// returns, so the phone still gets its "Saved" page instead of a timeout.
+static WiFiManagerParameter* g_btParam = nullptr;
+
+void nexusSaveCallback() {
+    if (g_btParam && g_btParam->getValue()[0] != '\0') {
+        prefPutBool("bt_mode", true);
+        Serial.println("Bluetooth selected in the portal - will restart into BLE");
+    }
+}
+
 void openSetupPortal() {
     tft.fillScreen(deckBackgroundColor);
     tft.setTextDatum(MC_DATUM);
@@ -1273,10 +1302,28 @@ void openSetupPortal() {
     wm.addParameter(&custom_bg_color);
     WiFiManagerParameter custom_bg_follow("bg_follow", "Use custom background color (uncheck to follow profile)", "", 2, "type=\"checkbox\"");
     wm.addParameter(&custom_bg_follow);
+    WiFiManagerParameter custom_bt("bt_mode", "Use Bluetooth instead of WiFi (no network needed)", "", 2, "type=\"checkbox\"");
+    wm.addParameter(&custom_bt);
+    g_btParam = &custom_bt;
+    wm.setSaveParamsCallback(nexusSaveCallback);
 
     if (!wm.startConfigPortal("NexusDeck-Setup", "password123")) {
-        Serial.println("Portal timeout, restarting...");
-        delay(1000);
+        // Nobody configured the deck: keep it reachable over BLE instead of
+        // reboot-looping back into the same portal.
+        Serial.println("Portal timeout - starting Bluetooth fallback");
+        btFallback = true;
+        btlink::setFwTag(FW_TAG);
+        String btName = btDeviceName();
+        btlink::begin(btName.c_str());
+        Serial.printf("BLE control link: %s\n", btName.c_str());
+    }
+
+    // Bluetooth is a transport of its own: pick it here and the deck reboots
+    // straight into the BLE link (no WiFi, no server IP needed).
+    if (custom_bt.getValue()[0] != '\0') {
+        prefPutBool("bt_mode", true);
+        Serial.println("Bluetooth selected in the portal - restarting");
+        delay(300);
         ESP.restart();
     }
 
@@ -1351,7 +1398,10 @@ void setupWiFi() {
     }
 
     WiFiManager wm;
-    wm.setConfigPortalTimeout(180);
+    // Short portal window on the normal boot path: if the saved network is
+    // gone, drop into the BLE fallback quickly instead of sitting in the
+    // captive portal for three minutes.
+    wm.setConfigPortalTimeout(90);
 
     WiFiManagerParameter custom_server_ip("server_ip", "Server URL (e.g. http://192.168.1.5:8765)", serverIP.c_str(), 60);
     wm.addParameter(&custom_server_ip);
@@ -1361,6 +1411,10 @@ void setupWiFi() {
     wm.addParameter(&custom_bg_color);
     WiFiManagerParameter custom_bg_follow("bg_follow", "Use custom background color (uncheck to follow profile)", "", 2, "type=\"checkbox\"");
     wm.addParameter(&custom_bg_follow);
+    WiFiManagerParameter custom_bt("bt_mode", "Use Bluetooth instead of WiFi (no network needed)", "", 2, "type=\"checkbox\"");
+    wm.addParameter(&custom_bt);
+    g_btParam = &custom_bt;
+    wm.setSaveParamsCallback(nexusSaveCallback);
 
     bool needPortal = (serverIP.length() == 0 || !serverIP.startsWith("http"));
 
@@ -1373,18 +1427,29 @@ void setupWiFi() {
         tft.drawString("Connecting to WiFi...", SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2, 2);
 
         if (!wm.autoConnect("NexusDeck-Setup", "password123")) {
-            // No WiFi: fall back to the SD profile and run offline instead
-            // of reboot-looping, so music/alarms keep working standalone.
+            // No WiFi: the SD profile keeps the buttons working standalone,
+            // and the BLE link is started so the deck is never unreachable
+            // (a renamed hotspot used to brick it in the portal forever).
+            wifiConnected = false;
             if (sdLoadLastProfile()) {
                 offlineMode = true;
-                wifiConnected = false;
                 Serial.println("Offline mode: SD profile loaded");
-            } else {
-                Serial.println("WiFi connection failed, restarting...");
-                delay(1000);
-                ESP.restart();
             }
+            Serial.println("No WiFi - starting Bluetooth fallback");
+            btFallback = true;
+            btlink::setFwTag(FW_TAG);
+            String btName = btDeviceName();
+            btlink::begin(btName.c_str());
+            Serial.printf("BLE control link: %s\n", btName.c_str());
         }
+    }
+
+    // The portal may also have been used to pick Bluetooth instead of WiFi.
+    if (custom_bt.getValue()[0] != '\0') {
+        prefPutBool("bt_mode", true);
+        Serial.println("Bluetooth selected in the portal - restarting");
+        delay(300);
+        ESP.restart();
     }
 
     String newIP = custom_server_ip.getValue();
@@ -2524,7 +2589,7 @@ void syncProfile() {
         serverAvailable = false;
         if (++syncFailCount >= 5) {
             syncFailCount = 0;
-            if (btMode) {
+            if (btActive()) {
                 // Bluetooth is the selected transport: no captive portal, the
                 // companion will reconnect (WiFi is still the fallback link).
                 Serial.println("Companion unreachable over Bluetooth");
@@ -3398,7 +3463,7 @@ void drawMusicPage() {
     tft.drawFastHLine(10, 28, SCREEN_WIDTH - 20, TFT_DARKGREY);
     if (!wifiConnected) {
         tft.setTextColor(TFT_YELLOW, deckBackgroundColor);
-        tft.drawString(btMode ? "Audio needs WiFi" : "No WiFi", SCREEN_WIDTH / 2, 60, 2);
+        tft.drawString(btActive() ? "Audio needs WiFi" : "No WiFi", SCREEN_WIDTH / 2, 60, 2);
     } else if (mp3Count == 0) {
         tft.setTextColor(TFT_LIGHTGREY, deckBackgroundColor);
         tft.drawString("Put .mp3 in music folder", SCREEN_WIDTH / 2, 60, 2);
@@ -4426,7 +4491,7 @@ void updateRunningIndicators() {
 void drawStatusBar() {
     static bool lastWifiConnected = false;
     static bool lastServerAvailable = false;
-    static bool lastBtMode = false;
+    static bool lastBtActive = false;
     static bool lastBtLinked = false;
     static int lastCpuPercent = -1;
     static int lastRamPercent = -1;
@@ -4436,7 +4501,7 @@ void drawStatusBar() {
     if (statusBarDrawn &&
         lastWifiConnected == wifiConnected &&
         lastServerAvailable == serverAvailable &&
-        lastBtMode == btMode &&
+        lastBtActive == btActive() &&
         lastBtLinked == btLinked &&
         lastCpuPercent == cpuPercent &&
         lastRamPercent == ramPercent &&
@@ -4447,7 +4512,7 @@ void drawStatusBar() {
 
     lastWifiConnected = wifiConnected;
     lastServerAvailable = serverAvailable;
-    lastBtMode = btMode;
+    lastBtActive = btActive();
     lastBtLinked = btLinked;
     lastCpuPercent = cpuPercent;
     lastRamPercent = ramPercent;
@@ -4464,13 +4529,13 @@ void drawStatusBar() {
 
     // Bluetooth transport: the first dot becomes the BLE link light (cyan when
     // a companion is connected, orange while the deck is advertising).
-    if (btMode) wifiColor = btLinked ? TFT_CYAN : TFT_ORANGE;
+    if (btActive()) wifiColor = btLinked ? TFT_CYAN : TFT_ORANGE;
 
     tft.fillCircle(7, STATUS_BAR_HEIGHT / 2, 3, wifiColor);
     tft.fillCircle(18, STATUS_BAR_HEIGHT / 2, 3, serverColor);
 
     int nameX = 28;
-    if (btMode) {
+    if (btActive()) {
         tft.setTextDatum(ML_DATUM);
         tft.setTextColor(btLinked ? TFT_CYAN : TFT_ORANGE, deckBackgroundColor);
         tft.drawString("BT", 25, STATUS_BAR_HEIGHT / 2 + 1, 1);
