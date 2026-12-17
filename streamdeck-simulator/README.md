@@ -183,11 +183,12 @@ The Companion Server provides API endpoints for advanced actions.
   "server": "NexusDeck Companion Server",
   "version": "2.4.13",
   "transport": "wifi",
+  "bt_only": false,
   "bt": { "connected": false, "phase": "idle" }
 }
 ```
 
-`transport` هي القناة المختارة (`wifi` أو `bt`) — الجهاز يقرأها ويبدّل الاتصال. / `transport` is the selected pipe (`wifi` or `bt`); the deck reads it and switches.
+`transport` هي القناة المختارة (`wifi` أو `bt`) — الجهاز يقرأها ويبدّل الاتصال. وعند `bt_only: true` يتخلى الجهاز عن WiFi تماماً ويُغلق راديوه. / `transport` is the selected pipe (`wifi` or `bt`); the deck reads it and switches. With `bt_only: true` the deck abandons WiFi completely and turns its radio off.
 
 #### `GET /api/system-stats`
 الحصول على موارد النظام / Get system resource usage
@@ -350,7 +351,9 @@ The deck reaches the companion over **WiFi** (default) or **Bluetooth LE**; you 
    Pick **Bluetooth**: the companion scans for `NaxusKey`, the deck reads the choice from `/api/health` and restarts into BLE within seconds.
 3. لا يوجد اقتران (no pairing): الاتصال يعمل كقناة بيانات فقط، وكل أوامر `API` تمر كما هي عبر البلوتوث.
    No pairing is needed — every `API` call travels over the BLE tunnel unchanged.
-4. للرجوع اختر **WiFi (LAN)**، أو أوقف السيرفر المساعد: الجهاز يرجع تلقائياً للـ WiFi إن كانت شبكته متاحة.
+4. للتخلي عن WiFi تماماً اختر **Bluetooth only (WiFi off)**: الجهاز يعمل عبر البلوتوث فقط ويُغلق راديو WiFi (لا خط احتياطي ولا محاولات اتصال بالشبكة).
+   To give up WiFi completely pick **Bluetooth only (WiFi off)**: the deck runs on Bluetooth alone and turns its WiFi radio off (no backup link, no network attempts).
+5. للرجوع اختر **WiFi (LAN)**، أو أوقف السيرفر المساعد: الجهاز يرجع تلقائياً للـ WiFi إن كانت شبكته متاحة.
    Switch back with **WiFi (LAN)**, or just quit the companion: the deck falls back to WiFi when its network is reachable.
 
 **البلوتوث هو النقل الأساسي وWiFi خط احتياطي:** بعد اختيار Bluetooth يبقى الجهاز مبحِراً باسم `NaxusKey`، ويُبقي شبكته المحلية جاهزة في الخلفية (بدون بوابة إعداد وبدون رسائل على الشاشة). كل طلب يخرج عبر البلوتوث ما دام الكومبانيون متصلاً، وإن غاب يُنفَّذ الطلب نفسه عبر WiFi تلقائياً، ويعود إلى البلوتوث فور عودته. وإذا تعذّر الاتصال بـ WiFi يعمل الجهاز بالبلوتوث وحده.
@@ -377,8 +380,8 @@ The values ride as `X-Deck-*` headers on the deck's own `/api/get-profile` reply
 
 **ملاحظات / Notes**
 
-- بدون شبكة WiFi؟ لا حاجة لبوابة `NexusDeck-Setup`: ثبّت `NaxusKey` من الاستوديو أو أي تطبيق BLE، أو علّم **Use Bluetooth instead of WiFi** في البوابة. وإن فشل الاتصال بـ WiFi عند الإقلاع فسيفتح البلوتوث تلقائياً كخط إنقاذ.
-  No WiFi at all? The `NexusDeck-Setup` portal is optional: use `NaxusKey` from the Studio or any BLE app, or tick **Use Bluetooth instead of WiFi** in the portal. If WiFi fails at boot the BLE link starts automatically as a rescue path.
+- بدون شبكة WiFi؟ لا حاجة لبوابة `NexusDeck-Setup`: اختر **Bluetooth only (WiFi off)** من الاستوديو أو ثبّت `NaxusKey` من أي تطبيق BLE، أو علّم **Use Bluetooth only - WiFi off** في البوابة (يُغلق راديو WiFi تماماً). وإن فشل الاتصال بـ WiFi عند الإقلاع فسيفتح البلوتوث تلقائياً كخط إنقاذ.
+  No WiFi at all? The `NexusDeck-Setup` portal is optional: pick **Bluetooth only (WiFi off)** in the Studio or use `NaxusKey` from any BLE app, or tick **Use Bluetooth only - WiFi off** in the portal (turns the WiFi radio off completely). If WiFi fails at boot the BLE link starts automatically as a rescue path.
 - بث الموسيقى يحتاج WiFi دائماً؛ البلوتوث للتحكم فقط (أزرار، بروفايلات، LED، إحصائيات).
   Music streaming always needs WiFi; Bluetooth carries control only (buttons, profiles, LED, stats).
 - البلوتوث يظهر في شريط الحالة كنقطة **BT** سماوية عند الاتصال وبرتقالية أثناء البحث.

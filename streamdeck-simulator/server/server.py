@@ -905,6 +905,11 @@ def _bt_enabled_setting():
             in ('bt', 'bluetooth', 'ble'))
 
 
+def _bt_only_setting():
+    """Bluetooth without the warm WiFi backup: the deck turns its radio off."""
+    return _bt_enabled_setting() and bool(server_settings.get('bt_only'))
+
+
 def _bt_bridge_status():
     if _ble_bridge is None:
         return {'enabled': False, 'connected': False, 'phase': 'idle',
@@ -1126,6 +1131,7 @@ def _public_settings():
     """Server settings safe to expose to browsers (token value never leaves the server)."""
     public = dict(server_settings)
     public['transport'] = 'bt' if _bt_enabled_setting() else 'wifi'
+    public['bt_only'] = _bt_only_setting()
     public['bt'] = _bt_bridge_status()
     public['deck'] = _deck_status()
     public['deck_wifi_ssid'] = str(server_settings.get('deck_wifi_ssid') or '')
@@ -1500,6 +1506,8 @@ def health_check():
         'timestamp': datetime.now().isoformat(),
         # The deck reads this to switch transports (WiFi <-> Bluetooth).
         'transport': 'bt' if _bt_enabled_setting() else 'wifi',
+        # True when the deck should abandon WiFi entirely and run on BLE only.
+        'bt_only': _bt_only_setting(),
         # LAN address the deck should use for its WiFi backup; the deck adopts it
         # only when it sits on its own subnet.
         'server_url': _deck_server_url(),
@@ -2990,7 +2998,7 @@ def handle_settings():
                    'show_prayer', 'show_date', 'brightness', 'home_slots',
                    'google_client_id', 'google_client_secret',
                    'gcal_ical_url', 'spotify_client_id', 'spotify_client_secret',
-                   'render_pages', 'transport'} | DECK_SETTING_KEYS
+                   'render_pages', 'transport', 'bt_only'} | DECK_SETTING_KEYS
         deck_changed = False
         for key, value in data.items():
             if key == 'home_slots' and isinstance(value, list):
@@ -3061,6 +3069,7 @@ def bt_status():
     log_request('GET /api/bt/status')
     return jsonify({'success': True,
                     'transport': 'bt' if _bt_enabled_setting() else 'wifi',
+                    'bt_only': _bt_only_setting(),
                     'deck': _deck_status(),
                     'bt': _bt_bridge_status()})
 

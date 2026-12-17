@@ -237,12 +237,15 @@ inline void begin(const char* name) {
     svc->start();
 
     NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
-    // The advertised name is what Windows / phones list. NimBLEDevice::init()
-    // only sets the GAP name (invisible until a peer connects) and a name that
-    // does not fit next to the 128-bit UUID ends up in the scan response, which
-    // passive scanners never request - the deck showed up as an unnamed device.
-    // So: name (plus flags) in the primary packet, service UUID in the scan
-    // response where active scanners (bleak, nRF Connect) still find it.
+    // The advertised name is what Windows / phones list during pairing, and
+    // some scanners only look at the primary packet (no scan request). Keep
+    // the primary packet small - flags + complete name, 13 bytes - and put the
+    // 128-bit service UUID + the name again in the scan response (28 bytes),
+    // so active scanners (bleak, nRF Connect) still match either one.
+    // NimBLE's high-level builder pushed the name into the scan response once
+    // the preferred-interval field took 6 extra bytes; keeping custom packets
+    // avoids that. NimBLEDevice::init() has already waited for host sync here,
+    // so the HCI set-adv-data calls are accepted.
     NimBLEDevice::setDeviceName(name);
     NimBLEAdvertisementData advData;
     advData.setFlags(BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP);
@@ -250,13 +253,18 @@ inline void begin(const char* name) {
     adv->setAdvertisementData(advData);
     NimBLEAdvertisementData scanData;
     scanData.setCompleteServices(NimBLEUUID(kServiceUuid));
+    scanData.setName(name);
     adv->setScanResponseData(scanData);
     adv->setScanResponse(true);
-    adv->setMinPreferred(0x06);
-    adv->setMaxPreferred(0x12);
     NimBLEDevice::startAdvertising();
     s_started = true;
     resetInbox();
+}
+
+inline bool advertising() {
+    if (!s_started) return false;
+    NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+    return adv && adv->isAdvertising();
 }
 
 inline void end() {
@@ -273,7 +281,7 @@ inline void end() {
 inline void loop() {
     if (!s_started) return;
     static uint32_t lastCheck = 0;
-    if (millis() - lastCheck < 2000) return;
+    if (millis() - lastCheck < 500) return;
     lastCheck = millis();
     if (s_server->getConnectedCount() == 0) {
         if (!NimBLEDevice::getAdvertising()->isAdvertising()) {

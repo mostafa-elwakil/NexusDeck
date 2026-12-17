@@ -47,6 +47,9 @@ String apiToken = "";
 bool wifiConnected = false;
 bool serverAvailable = false;
 bool btMode = false;
+// btOnly: Bluetooth without the WiFi backup (radio off). Persisted in NVS when
+// the user picks "Bluetooth only" in the Studio or ticks the portal opt-in.
+bool btOnly = false;
 bool btLinked = false;
 // btFallback: WiFi was unavailable at boot, so the BLE link was started as a
 // rescue path. It is not persisted: the next boot tries WiFi again.
@@ -741,11 +744,14 @@ void setup() {
     // Bluetooth is selected; on WiFi it stays idle and costs one advertising
     // interval instead of a second network stack round trip.
     btMode = prefGetBool("bt_mode", false);
+    btOnly = btMode && prefGetBool("bt_only", false);
     btlink::setFwTag(FW_TAG);
     String btName = btDeviceName();
     btlink::begin(btName.c_str());
-    Serial.printf("BLE advertising as %s (transport=%s)\n",
-                  btName.c_str(), btMode ? "Bluetooth" : "WiFi");
+    Serial.printf("BLE advertising as %s (active=%d, transport=%s)\n",
+                  btName.c_str(), btlink::advertising() ? 1 : 0,
+                  btMode ? (btOnly ? "Bluetooth only" : "Bluetooth")
+                         : "WiFi");
 
     // Pin scan runs before ANY peripheral claims pins (SD/TFT/touch).
     pinMode(TOUCH_CS, OUTPUT);
@@ -1419,7 +1425,8 @@ static WiFiManagerParameter* g_btParam = nullptr;
 void nexusSaveCallback() {
     if (g_btParam && g_btParam->getValue()[0] != '\0') {
         prefPutBool("bt_mode", true);
-        Serial.println("Bluetooth selected in the portal - will restart into BLE");
+        prefPutBool("bt_only", true);
+        Serial.println("Bluetooth selected in the portal - will restart into BLE only");
     }
 }
 
@@ -1458,7 +1465,7 @@ void openSetupPortal() {
     wm.addParameter(&custom_bg_color);
     WiFiManagerParameter custom_bg_follow("bg_follow", "Use custom background color (uncheck to follow profile)", "", 2, "type=\"checkbox\"");
     wm.addParameter(&custom_bg_follow);
-    WiFiManagerParameter custom_bt("bt_mode", "Use Bluetooth instead of WiFi (no network needed)", "", 2, "type=\"checkbox\"");
+    WiFiManagerParameter custom_bt("bt_mode", "Use Bluetooth only - WiFi off (no network needed)", "", 2, "type=\"checkbox\"");
     wm.addParameter(&custom_bt);
     g_btParam = &custom_bt;
     wm.setSaveParamsCallback(nexusSaveCallback);
@@ -1478,6 +1485,7 @@ void openSetupPortal() {
     // straight into the BLE link (no WiFi, no server IP needed).
     if (custom_bt.getValue()[0] != '\0') {
         prefPutBool("bt_mode", true);
+        prefPutBool("bt_only", true);
         Serial.println("Bluetooth selected in the portal - restarting");
         delay(300);
         ESP.restart();
@@ -1568,6 +1576,16 @@ void setupWiFi() {
     // link is the pipe; WiFi (only if credentials were saved earlier) is a
     // silent fallback so the Studio can switch the deck back to LAN.
     if (btMode) {
+        if (btOnly) {
+            // "Bluetooth only": abandon WiFi completely. Turn the radio off so
+            // it neither rejoins a saved network nor competes with BLE for the
+            // shared 2.4 GHz front end.
+            WiFi.disconnect(true);
+            WiFi.mode(WIFI_OFF);
+            wifiConnected = false;
+            Serial.println("Bluetooth transport: WiFi radio off (Bluetooth only)");
+            return;
+        }
         // Bluetooth is the primary pipe and WiFi is only the backup. The link is
         // still warmed up here (never blocking, never a portal) so the deck can
         // answer over LAN whenever the companion is not attached - and comes
@@ -1622,7 +1640,7 @@ void setupWiFi() {
     wm.addParameter(&custom_bg_color);
     WiFiManagerParameter custom_bg_follow("bg_follow", "Use custom background color (uncheck to follow profile)", "", 2, "type=\"checkbox\"");
     wm.addParameter(&custom_bg_follow);
-    WiFiManagerParameter custom_bt("bt_mode", "Use Bluetooth instead of WiFi (no network needed)", "", 2, "type=\"checkbox\"");
+    WiFiManagerParameter custom_bt("bt_mode", "Use Bluetooth only - WiFi off (no network needed)", "", 2, "type=\"checkbox\"");
     wm.addParameter(&custom_bt);
     g_btParam = &custom_bt;
     wm.setSaveParamsCallback(nexusSaveCallback);
@@ -1658,6 +1676,7 @@ void setupWiFi() {
     // The portal may also have been used to pick Bluetooth instead of WiFi.
     if (custom_bt.getValue()[0] != '\0') {
         prefPutBool("bt_mode", true);
+        prefPutBool("bt_only", true);
         Serial.println("Bluetooth selected in the portal - restarting");
         delay(300);
         ESP.restart();
@@ -2754,6 +2773,19 @@ void ledSyncPresets() {
 // "wifi" into the health reply, the deck stores it and restarts into that pipe.
 bool transportSwitchPending = false;
 bool transportSwitchToBt = false;
+bool transportSwitchBtOnly = false;
+
+bool jsonBoolField(const String& body, const char* key) {
+    String needle = String("\"") + key + "\"";
+    int at = body.indexOf(needle);
+    if (at < 0) return false;
+    int colon = body.indexOf(':', at + (int)needle.length());
+    if (colon < 0) return false;
+    int i = colon + 1;
+    while (i < (int)body.length() &&
+           (body.charAt(i) == ' ' || body.charAt(i) == '\t')) i++;
+    return body.substring(i, i + 4) == "true";
+}
 
 void applyTransportFromHealth(const String& body) {
     int at = body.indexOf("\"transport\"");
@@ -2765,22 +2797,31 @@ void applyTransportFromHealth(const String& body) {
 
     String want = body.substring(q1 + 1, q2);
     bool wantBt = (want == "bt" || want == "bluetooth");
-    if (wantBt == prefGetBool("bt_mode", false)) return;
+    bool wantBtOnly = wantBt && jsonBoolField(body, "bt_only");
+    bool currentBt = prefGetBool("bt_mode", false);
+    bool currentBtOnly = currentBt && prefGetBool("bt_only", false);
+    if (wantBt == currentBt && (!wantBt || wantBtOnly == currentBtOnly)) return;
 
     // Do not reboot here. /api/get-profile still has to deliver the device
     // settings (new WiFi credentials / server URL) over the CURRENT link.
     // Rebooting immediately would lose them before they are applied.
     transportSwitchPending = true;
     transportSwitchToBt = wantBt;
-    Serial.printf("Transport switch to %s queued\n", wantBt ? "Bluetooth" : "WiFi");
+    transportSwitchBtOnly = wantBtOnly;
+    if (!wantBt) Serial.println("Transport switch to WiFi queued");
+    else if (wantBtOnly) Serial.println("Transport switch to Bluetooth only (WiFi off) queued");
+    else Serial.println("Transport switch to Bluetooth queued");
 }
 
 void commitTransportSwitch() {
     if (!transportSwitchPending) return;
     transportSwitchPending = false;
     prefPutBool("bt_mode", transportSwitchToBt);
-    Serial.printf("Transport switched to %s - restarting\n",
-                  transportSwitchToBt ? "Bluetooth" : "WiFi");
+    prefPutBool("bt_only", transportSwitchToBt && transportSwitchBtOnly);
+    if (!transportSwitchToBt) Serial.println("Transport switched to WiFi - restarting");
+    else if (transportSwitchBtOnly)
+        Serial.println("Transport switched to Bluetooth only (WiFi off) - restarting");
+    else Serial.println("Transport switched to Bluetooth - restarting");
     delay(200);
     ESP.restart();
 }
@@ -2991,7 +3032,7 @@ bool adoptLanServerUrl() {
 void serviceBackupWifi() {
     static unsigned long lastCheck = 0;
     static unsigned long lastRetry = 0;
-    if (!btActive()) return;
+    if (!btActive() || btOnly) return;
     unsigned long now = millis();
     if (now - lastCheck < 2000UL) return;
     lastCheck = now;

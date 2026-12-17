@@ -507,12 +507,14 @@ class StudioUI {
                 <div class="system-row" style="display: block;">
                     <div class="system-label">Deck connection</div>
                     <div class="system-hint" id="transport-status-line">Checking�?�</div>
-                    <div style="display: flex; gap: 6px; margin-top: 8px;">
-                        <button id="btn-transport-wifi" class="btn btn-secondary" type="button" style="flex: 1;">WiFi (LAN)</button>
-                        <button id="btn-transport-bt" class="btn btn-secondary" type="button" style="flex: 1;">Bluetooth</button>
+                    <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
+                        <button id="btn-transport-wifi" class="btn btn-secondary" type="button" style="flex: 1; min-width: 110px;">WiFi (LAN)</button>
+                        <button id="btn-transport-bt" class="btn btn-secondary" type="button" style="flex: 1; min-width: 110px;">Bluetooth + WiFi backup</button>
+                        <button id="btn-transport-bt-only" class="btn btn-secondary" type="button" style="flex: 1; min-width: 110px;">Bluetooth only (WiFi off)</button>
                     </div>
                     <div class="system-hint" style="margin-top: 6px;">
                         Bluetooth needs no pairing: the companion finds <strong>NaxusKey</strong> and runs the same API over BLE.
+                        Pick <strong>Bluetooth only</strong> to turn the deck's WiFi radio off completely.
                         The deck switches within a few seconds. Music streaming stays WiFi-only.
                     </div>
                 </div>
@@ -998,28 +1000,34 @@ class StudioUI {
         const line = document.getElementById('transport-status-line');
         const wifiBtn = document.getElementById('btn-transport-wifi');
         const btBtn = document.getElementById('btn-transport-bt');
+        const btOnlyBtn = document.getElementById('btn-transport-bt-only');
         if (!line) return;
         try {
             const response = await fetch(`${this.actions.serverUrl}/api/bt/status`);
             const data = await response.json();
             if (!data.success) throw new Error(data.error || 'status failed');
-            const mode = data.transport === 'bt' ? 'bt' : 'wifi';
+            const btOnly = data.transport === 'bt' && !!data.bt_only;
+            const mode = data.transport !== 'bt' ? 'wifi' : (btOnly ? 'bt_only' : 'bt');
             const bt = data.bt || {};
             if (wifiBtn) wifiBtn.classList.toggle('is-active', mode === 'wifi');
             if (btBtn) btBtn.classList.toggle('is-active', mode === 'bt');
+            if (btOnlyBtn) btOnlyBtn.classList.toggle('is-active', mode === 'bt_only');
+            const btLabel = btOnly ? 'Bluetooth only (WiFi off)' : 'Bluetooth';
             if (mode === 'wifi') {
                 line.textContent = 'Transport: WiFi (LAN) — select Bluetooth to make the BLE link primary';
             } else if (bt.connected) {
                 const rtt = bt.last_rtt_ms ? ` · ${bt.last_rtt_ms} ms` : '';
                 const fw = bt.fw_tag ? ` · ${bt.fw_tag}` : '';
-                const backup = (data.deck && data.deck.wifi_backup)
-                    ? ` · WiFi backup ${data.deck.wifi_backup}`
-                    : ' · WiFi backup down';
-                line.textContent = `Transport: Bluetooth — connected to ${bt.device || 'deck'}${rtt}${fw}${backup}`;
+                const backup = btOnly
+                    ? ' · WiFi radio off'
+                    : ((data.deck && data.deck.wifi_backup)
+                        ? ` · WiFi backup ${data.deck.wifi_backup}`
+                        : ' · WiFi backup down');
+                line.textContent = `Transport: ${btLabel} — connected to ${bt.device || 'deck'}${rtt}${fw}${backup}`;
             } else if (bt.phase === 'error' || bt.last_error) {
-                line.textContent = `Transport: Bluetooth — waiting (${bt.last_error || 'link error'})`;
+                line.textContent = `Transport: ${btLabel} — waiting (${bt.last_error || 'link error'})`;
             } else {
-                line.textContent = 'Transport: Bluetooth — searching for the deck…';
+                line.textContent = `Transport: ${btLabel} — searching for the deck…`;
             }
             this.renderDeckStatus(data.deck, mode);
         } catch (error) {
@@ -1032,14 +1040,16 @@ class StudioUI {
         if (!line) return;
         const info = deck || {};
         const name = info.name || 'NaxusKey';
-        const link = mode === 'bt' ? 'Bluetooth' : 'WiFi';
+        const link = mode === 'bt' || mode === 'bt_only' ? 'Bluetooth' : 'WiFi';
         if (info.pending) {
             line.textContent = `${name}: settings saved — waiting for the deck to pick them up…`;
             return;
         }
-        const wifi = info.wifi_configured
-            ? `WiFi: ${info.wifi_ssid || 'saved'}`
-            : 'WiFi: not set';
+        const wifi = mode === 'bt_only'
+            ? 'WiFi radio: off'
+            : (info.wifi_configured
+                ? `WiFi: ${info.wifi_ssid || 'saved'}`
+                : 'WiFi: not set');
         const backup = mode === 'bt'
             ? (info.wifi_backup ? ` · backup ${info.wifi_backup}` : ' · backup down')
             : '';
@@ -1124,16 +1134,21 @@ class StudioUI {
 
     async setTransport(mode) {
         try {
+            const bt = mode === 'bt' || mode === 'bt_only';
+            const body = { transport: bt ? 'bt' : 'wifi', bt_only: mode === 'bt_only' };
             const response = await fetch(`${this.actions.serverUrl}/api/settings`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ transport: mode === 'bt' ? 'bt' : 'wifi' }),
+                body: JSON.stringify(body),
             });
             const result = await response.json();
             if (!result.success) throw new Error(result.error || 'Failed to save transport');
-            this.showToast(mode === 'bt'
-                ? 'Bluetooth selected — the deck switches within a few seconds'
-                : 'WiFi selected — the deck switches back within a few seconds', 4000);
+            const message = mode === 'bt_only'
+                ? 'Bluetooth only selected — the deck turns WiFi off within a few seconds'
+                : (mode === 'bt'
+                    ? 'Bluetooth selected — the deck switches within a few seconds'
+                    : 'WiFi selected — the deck switches back within a few seconds');
+            this.showToast(message, 4000);
             await this.loadTransportState();
         } catch (error) {
             this.showToast(error.message, 3000);
@@ -1812,6 +1827,10 @@ class StudioUI {
 
         document.getElementById('btn-transport-bt')?.addEventListener('click', () => {
             this.setTransport('bt');
+        });
+
+        document.getElementById('btn-transport-bt-only')?.addEventListener('click', () => {
+            this.setTransport('bt_only');
         });
 
         document.getElementById('btn-deck-save')?.addEventListener('click', () => {
