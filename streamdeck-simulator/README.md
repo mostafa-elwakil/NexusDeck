@@ -63,6 +63,7 @@ A realistic 3D virtual macro control deck simulator that runs entirely in the br
 - **إدارة البروفايلات** / Profile management (Create/Load/Save/Delete)
 - **استيراد وتصدير** / Import/Export profiles as JSON
 - **معاينة فورية** / Live preview while editing
+- **فحص التحديثات تلقائياً من GitHub** / Built-in update check against GitHub Releases (toolbar Update button + ⚙ System → Updates with **Check now** / **Download update**)
 
 ---
 
@@ -181,7 +182,7 @@ The Companion Server provides API endpoints for advanced actions.
 {
   "status": "ok",
   "server": "NexusDeck Companion Server",
-  "version": "2.4.13",
+  "version": "2.4.14",
   "transport": "wifi",
   "bt_only": false,
   "bt": { "connected": false, "phase": "idle" }
@@ -214,6 +215,29 @@ The Companion Server provides API endpoints for advanced actions.
 
 إذا كان التطبيق مفتوحاً بالفعل، تُحضر نافذته إلى المقدمة (وتُستعاد إن كانت مصغّرة) بدلاً من فتح نسخة ثانية.
 If the app is already running, its window is brought to the front (restored if minimized) instead of starting a second copy.
+
+#### `GET /api/update-check`
+فحص أحدث إصدار على GitHub Releases ومقارنته بإصدار السيرفر الحالي (النتيجة محفوظة 6 ساعات؛ أضف `?force=1` لفحص GitHub فوراً) / Compare the running companion version with the latest GitHub release (cached 6 h; pass `?force=1` to check immediately)
+
+```json
+{
+  "success": true,
+  "update": {
+    "available": true,
+    "current": "2.4.14",
+    "latest": "2.4.15",
+    "status": "update-available",
+    "name": "NexusDeck v2.4.15",
+    "url": "https://github.com/mostafa-elwakil/NexusDeck/releases/download/v2.4.15/NexusDeck-Setup-latest-windows-x64.exe",
+    "release_url": "https://github.com/mostafa-elwakil/NexusDeck/releases/tag/v2.4.15",
+    "checked_at": 1760000000,
+    "error": ""
+  }
+}
+```
+
+السيرفر المساعد نفسه يفحص GitHub عند التشغيل وكل 6 ساعات؛ عند وجود إصدار جديد يظهر زر **Update** في شريط الأدوات، وقسم **⚙ System → Updates** يعرض الإصدار الحالي وآخر فحص مع زرّي **Check now** و**Download update**.
+The companion checks GitHub itself on startup and every 6 hours; when a newer release exists the toolbar shows an **Update** button, and **⚙ System → Updates** shows the current version, last check time, **Check now**, and **Download update**.
 
 #### `GET /api/browsers`
 قائمة المتصفحات المكتشفة على هذا الجهاز لاختيار متصفح فتح الروابط في الاستوديو / Browsers detected on this PC for the Studio open-url picker

@@ -30,7 +30,7 @@ CORS(app, origins=['http://localhost:*', 'http://127.0.0.1:*', '127.0.0.1',
                    'https://nexusdeck', 'https://nexusdeck:*'])
 
 # Server configuration
-SERVER_VERSION = '2.4.13'
+SERVER_VERSION = '2.4.14'
 PORT = 8765
 HOST = '0.0.0.0'
 
@@ -4158,10 +4158,16 @@ app.add_url_rule('/api/led-state', 'update_led_state', update_led_state,
                  methods=['POST'])
 
 
-# ===== Update check (GitHub Releases; cached, probed by device + Studio) =====
+# ===== Update check (GitHub Releases; cached, probed by companion + device + Studio) =====
 UPDATE_REPO = os.environ.get('NEXUSDECK_UPDATE_REPO', 'mostafa-elwakil/NexusDeck')
 UPDATE_CACHE_FILE = os.path.join(STATE_DIR, 'update_cache.json')
 UPDATE_CHECK_TTL = 6 * 3600  # seconds between real GitHub probes
+UPDATE_ERROR_TTL = 15 * 60  # retry sooner after an offline / failed probe
+UPDATE_DOWNLOAD_PATTERNS = {
+    'Windows': (re.compile(r'^NexusDeck-Setup-.*-windows-x64\.exe$', re.I),
+                re.compile(r'^NexusDeck-.*-windows-x64\.zip$', re.I)),
+    'Linux': (re.compile(r'^NexusDeck-.*-linux-x64\.tar\.gz$', re.I),),
+}
 
 
 def _load_update_cache():
@@ -4186,16 +4192,44 @@ def _persist_update_cache(cache):
 def _version_key(version):
     """'2.4.10' sorts numerically after '2.4.9' (compares int parts)."""
     try:
-        return tuple(int(part) for part in str(version).split('.') if part.isdigit())
+        parts = []
+        for part in str(version).strip().lstrip('vV').split('.'):
+            match = re.match(r'^(\d+)', part)
+            if match:
+                parts.append(int(match.group(1)))
+        return tuple(parts)
     except (AttributeError, ValueError):
         return ()
+
+
+def _release_page_url():
+    return f'https://github.com/{UPDATE_REPO}/releases/latest'
+
+
+def _pick_release_asset(release, system=None):
+    """Pick the right download asset for this OS; None falls back to release page."""
+    assets = release.get('assets') or []
+    system = system or platform.system()
+    for pattern in UPDATE_DOWNLOAD_PATTERNS.get(system, ()):
+        matches = [asset for asset in assets
+                   if pattern.match(str(asset.get('name') or ''))
+                   and asset.get('browser_download_url')]
+        if matches:
+            # Prefer the fixed "-latest-" asset so the URL stays stable.
+            latest = [asset for asset in matches
+                      if '-latest-' in str(asset.get('name') or '').lower()]
+            pick = (latest or matches)[0]
+            return str(pick.get('browser_download_url'))
+    return ''
 
 
 def _probe_github_release():
     import requests
     response = requests.get(
         f'https://api.github.com/repos/{UPDATE_REPO}/releases/latest',
-        headers={'Accept': 'application/vnd.github+json'}, timeout=10)
+        headers={'Accept': 'application/vnd.github+json',
+                 'User-Agent': f'NexusDeckCompanion/{SERVER_VERSION}'},
+        timeout=10)
     if response.status_code == 404:
         return None
     response.raise_for_status()
@@ -4203,38 +4237,48 @@ def _probe_github_release():
     tag = str(release.get('tag_name') or '').strip().lstrip('vV')
     if not tag:
         return None
-    download_url = str(release.get('html_url') or
-                       f'https://github.com/{UPDATE_REPO}/releases/latest')
-    for asset in release.get('assets') or []:
-        name = str(asset.get('name') or '')
-        if 'windows-x64' in name.lower() and name.lower().endswith('.exe'):
-            download_url = str(asset.get('browser_download_url') or download_url)
-            break
+    release_url = str(release.get('html_url') or _release_page_url())
+    download_url = _pick_release_asset(release) or release_url
     return {
         'tag': tag,
         'version': tag,
         'name': str(release.get('name') or ''),
         'notes': str(release.get('body') or '')[:400],
         'url': download_url,
+        'release_url': release_url,
         'checked_at': int(time.time()),
+        'status': 'ok',
+        'error': '',
     }
 
 
 def _update_payload(force=False):
     """Current update info from cache; probes GitHub when the cache is stale."""
     def _base(available, info=None):
-        payload = {'available': bool(available), 'latest': SERVER_VERSION,
-                   'current': SERVER_VERSION, 'url': ''}
-        if info:
-            payload.update({'latest': info.get('version', SERVER_VERSION),
-                            'name': info.get('name', ''),
-                            'notes': info.get('notes', ''),
-                            'url': info.get('url', ''),
-                            'checked_at': info.get('checked_at', 0)})
-        return payload
+        info = info or {}
+        latest = info.get('version') or info.get('tag') or SERVER_VERSION
+        if info.get('status') == 'error':
+            status = 'offline'
+        elif available:
+            status = 'update-available'
+        else:
+            status = 'up-to-date'
+        return {
+            'available': bool(available),
+            'latest': latest,
+            'current': SERVER_VERSION,
+            'name': info.get('name', ''),
+            'notes': info.get('notes', ''),
+            'url': info.get('url', ''),
+            'release_url': info.get('release_url') or _release_page_url(),
+            'checked_at': int(info.get('checked_at', 0) or 0),
+            'status': status,
+            'error': info.get('error', ''),
+        }
 
     cache = _load_update_cache()
-    fresh = (int(cache.get('checked_at') or 0) > time.time() - UPDATE_CHECK_TTL)
+    ttl = UPDATE_ERROR_TTL if cache.get('status') == 'error' else UPDATE_CHECK_TTL
+    fresh = (int(cache.get('checked_at') or 0) > time.time() - ttl)
     if fresh and not force:
         return _base(_version_key(cache.get('tag', '')) > _version_key(SERVER_VERSION), cache)
     try:
@@ -4242,19 +4286,41 @@ def _update_payload(force=False):
         if info is None:  # repo without releases yet: long negative cache
             info = {'tag': SERVER_VERSION, 'version': SERVER_VERSION,
                     'name': '', 'notes': '', 'url': '',
-                    'checked_at': int(time.time())}
+                    'release_url': _release_page_url(),
+                    'checked_at': int(time.time()),
+                    'status': 'no-releases', 'error': ''}
+        else:
+            info = dict(info)
+            info.setdefault('checked_at', int(time.time()))
+            info.setdefault('name', '')
+            info.setdefault('notes', '')
+            info.setdefault('url', '')
+            info.setdefault('release_url', _release_page_url())
+            info['error'] = ''
         _persist_update_cache(info)
         return _base(_version_key(info.get('tag', '')) > _version_key(SERVER_VERSION), info)
     except Exception as error:
-        log_request('ERROR', f'update probe: {error}')
-        # Negative cache so a flaky/offline connection does not slow the
-        # device's 3 s sync loop with a doomed probe every cycle.
-        if not fresh:
-            _persist_update_cache({'tag': SERVER_VERSION, 'version': SERVER_VERSION,
-                                   'name': '', 'notes': '', 'url': '',
-                                   'checked_at': int(time.time())})
-        return _base(_version_key(cache.get('tag', '')) > _version_key(SERVER_VERSION),
-                     cache if cache.get('tag') else None)
+        message = str(error) or error.__class__.__name__
+        log_request('ERROR', f'update probe: {message}')
+        # Short negative cache so a flaky/offline connection does not slow the
+        # device's 3 s sync loop with a doomed probe every cycle, while still
+        # recovering within minutes once the network is back. Keep the last
+        # known release info so a previously detected update stays visible.
+        previous = _load_update_cache()
+        info = {
+            'tag': previous.get('tag') or SERVER_VERSION,
+            'version': previous.get('version') or previous.get('tag') or SERVER_VERSION,
+            'name': previous.get('name', ''),
+            'notes': previous.get('notes', ''),
+            'url': previous.get('url', ''),
+            'release_url': previous.get('release_url') or _release_page_url(),
+            'checked_at': int(time.time()),
+            'status': 'error',
+            'error': message[:200],
+        }
+        _persist_update_cache(info)
+        available = _version_key(info.get('tag', '')) > _version_key(SERVER_VERSION)
+        return _base(available, info)
 
 
 @app.route('/api/update-check', methods=['GET'])
@@ -4263,6 +4329,50 @@ def update_check():
     force = request.args.get('force') == '1'
     log_request('GET /api/update-check', f"force={force}")
     return jsonify({'success': True, 'update': _update_payload(force)})
+
+
+_update_last_notice = {'version': '', 'error': ''}
+
+
+def _check_update_in_background():
+    """Probe GitHub from the companion itself (startup + every 6 h)."""
+    payload = _update_payload()
+    if payload.get('available'):
+        version = str(payload.get('latest') or '')
+        if version and version != _update_last_notice['version']:
+            _update_last_notice['version'] = version
+            _update_last_notice['error'] = ''
+            target = payload.get('url') or payload.get('release_url') or ''
+            print(f"[UPDATE] NexusDeck v{version} is available (running v{SERVER_VERSION})"
+                  + (f' - {target}' if target else ''), flush=True)
+    elif payload.get('error'):
+        message = str(payload.get('error') or '')
+        if message != _update_last_notice['error']:
+            _update_last_notice['error'] = message
+            print(f'[UPDATE] GitHub check failed: {message}', flush=True)
+    else:
+        _update_last_notice['version'] = ''
+        _update_last_notice['error'] = ''
+    return payload
+
+
+def _start_update_watcher():
+    """Daemon thread: the companion checks GitHub even when no browser is open."""
+    def _loop():
+        time.sleep(5)  # let the server/network come up first
+        while True:
+            try:
+                payload = _check_update_in_background()
+            except Exception as error:
+                log_request('ERROR', f'update watcher: {error}')
+                payload = {'status': 'offline'}
+            delay = UPDATE_ERROR_TTL if payload.get('status') == 'offline' else UPDATE_CHECK_TTL
+            time.sleep(delay)
+
+    thread = threading.Thread(target=_loop, name='nexusdeck-update-watch',
+                              daemon=True)
+    thread.start()
+    return thread
 
 
 def update_led_presets():
@@ -4823,6 +4933,7 @@ if __name__ == '__main__':
 
     _ensure_single_instance()
     _ensure_api_token()
+    _start_update_watcher()
     if _bt_enabled_setting():
         _ok, _message = _bt_start()
         print(f'[BT] {_message}')

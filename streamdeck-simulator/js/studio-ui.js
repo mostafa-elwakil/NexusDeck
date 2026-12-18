@@ -15,6 +15,8 @@ class StudioUI {
         this.deviceStatusTimer = null;
         this.espSettings = null;
         this.obsHandlers = { operationChange: null, testClick: null };
+        this.latestUpdate = null;
+        this.updateInfoLoaded = false;
 
         this.iconPresets = [
             { i: '💻', n: 'pc' },
@@ -165,6 +167,8 @@ class StudioUI {
                 chip.textContent = `v${data.version}`;
                 chip.title = `${data.server || 'NexusDeck Companion'} v${data.version} (${data.platform || ''})`;
             }
+            const currentVersion = document.getElementById('update-current-version');
+            if (currentVersion && data.version) currentVersion.textContent = `v${data.version}`;
         } catch (error) {
             // server offline: keep the placeholder
         }
@@ -505,8 +509,20 @@ class StudioUI {
                     <button id="btn-quit-server" class="btn btn-secondary" type="button" style="flex: none;">Quit</button>
                 </div>
                 <div class="system-row" style="display: block;">
+                    <div class="system-label">⬆️ Updates</div>
+                    <div class="system-hint" id="update-status-line">Checking GitHub for updates…</div>
+                    <div class="system-hint" id="update-detail-line"></div>
+                    <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
+                        <button id="btn-check-update" class="btn btn-secondary" type="button" style="flex: 1; min-width: 110px;">Check now</button>
+                        <button id="btn-download-update" class="btn btn-primary" type="button" style="flex: 1; min-width: 110px; display: none;">Download update</button>
+                    </div>
+                    <div class="system-hint" style="margin-top: 6px;">
+                        Checks GitHub Releases automatically on startup and every 6 hours. Current version: <strong id="update-current-version">…</strong>
+                    </div>
+                </div>
+                <div class="system-row" style="display: block;">
                     <div class="system-label">Deck connection</div>
-                    <div class="system-hint" id="transport-status-line">Checking�?�</div>
+                    <div class="system-hint" id="transport-status-line">Checking…</div>
                     <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
                         <button id="btn-transport-wifi" class="btn btn-secondary" type="button" style="flex: 1; min-width: 110px;">WiFi (LAN)</button>
                         <button id="btn-transport-bt" class="btn btn-secondary" type="button" style="flex: 1; min-width: 110px;">Bluetooth + WiFi backup</button>
@@ -933,34 +949,102 @@ class StudioUI {
         }
     }
 
-    // Update check: the server caches its GitHub probe for 6 h; the toolbar
-    // banner links to the latest Windows installer. A click re-asks (force=1).
-    async checkForUpdates(force) {
-        try {
-            const response = await fetch(`${this.actions.serverUrl}/api/update-check${force ? '?force=1' : ''}`);
-            if (!response.ok) return;
-            const data = await response.json();
-            const update = data.success ? data.update : null;
-            const banner = document.getElementById('btn-update-banner');
-            if (!banner) return;
-            if (update && update.available) {
+    // Update check: the companion probes GitHub Releases on startup and every
+    // 6 h; /api/update-check returns its cache (force=1 asks GitHub now). The
+    // toolbar banner and System → Updates row both reflect the result.
+    applyUpdateInfo(update) {
+        this.updateInfoLoaded = true;
+        this.latestUpdate = update && update.available ? update : null;
+        const current = update?.current || '';
+        const latest = update?.latest || current;
+        const available = !!(update && update.available);
+        const target = available ? (update.url || update.release_url || '') : '';
+
+        const banner = document.getElementById('btn-update-banner');
+        if (banner) {
+            if (available) {
                 banner.style.display = '';
                 const label = document.getElementById('update-banner-label');
-                if (label) label.textContent = `Update ${update.latest}`;
-                banner.title = `${update.name || 'New release'} available — click to download & re-check`;
-                if (!banner.dataset.bound) {
-                    banner.dataset.bound = '1';
-                    banner.addEventListener('click', (event) => {
-                        event.stopPropagation();
-                        if (update.url) window.open(update.url, '_blank');
-                        this.checkForUpdates(true);
-                    });
-                }
+                if (label) label.textContent = `Update v${latest}`;
+                banner.title = `NexusDeck v${latest} is available${update.name ? ` — ${update.name}` : ''}. Click to download.`;
+                banner.dataset.url = target;
             } else {
                 banner.style.display = 'none';
+                banner.dataset.url = '';
             }
+        }
+
+        const statusLine = document.getElementById('update-status-line');
+        if (statusLine) {
+            if (!update) {
+                statusLine.textContent = 'Update status unavailable (companion offline).';
+            } else if (update.error) {
+                statusLine.textContent = `Could not check GitHub: ${update.error}`;
+            } else if (available) {
+                statusLine.textContent = `New version available: v${latest} (running v${current})`;
+            } else {
+                statusLine.textContent = `You're up to date (v${current})`;
+            }
+        }
+
+        const detailLine = document.getElementById('update-detail-line');
+        if (detailLine) {
+            const bits = [];
+            if (available && update.name) bits.push(update.name);
+            if (available && latest) bits.push(`Latest release: v${latest}`);
+            if (update?.checked_at) {
+                const when = new Date(update.checked_at * 1000);
+                if (!Number.isNaN(when.getTime())) {
+                    bits.push(`Last checked ${when.toLocaleString()}`);
+                }
+            }
+            detailLine.textContent = bits.join(' · ');
+        }
+
+        const currentLabel = document.getElementById('update-current-version');
+        if (currentLabel && current) currentLabel.textContent = `v${current}`;
+        const downloadBtn = document.getElementById('btn-download-update');
+        if (downloadBtn) {
+            downloadBtn.style.display = available ? '' : 'none';
+            downloadBtn.dataset.url = target;
+        }
+        return update;
+    }
+
+    async checkForUpdates(force = false, options = {}) {
+        const { announce = false } = options || {};
+        const button = document.getElementById('btn-check-update');
+        const statusLine = document.getElementById('update-status-line');
+        if (announce) {
+            if (button) button.disabled = true;
+            if (statusLine) statusLine.textContent = 'Checking GitHub for updates…';
+        }
+        try {
+            const response = await fetch(`${this.actions.serverUrl}/api/update-check${force ? '?force=1' : ''}`);
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const data = await response.json();
+            if (!data.success || !data.update) {
+                throw new Error(data.error || 'Invalid update response');
+            }
+            const update = this.applyUpdateInfo(data.update);
+            if (announce) {
+                if (update.available) {
+                    this.showToast(`Update available: v${update.latest}`, 5000);
+                } else if (update.error) {
+                    this.showToast(`Update check failed: ${update.error}`, 4000);
+                } else {
+                    this.showToast(`NexusDeck is up to date (v${update.current})`, 3000);
+                }
+            }
+            return update;
         } catch (error) {
-            // server offline or probe failed: leave the banner as-is
+            if (announce) {
+                if (statusLine) statusLine.textContent = `Could not check GitHub: ${error.message}`;
+                this.showToast(`Update check failed: ${error.message}`, 4000);
+            }
+            return null;
+        } finally {
+            if (button) button.disabled = false;
         }
     }
 
@@ -994,6 +1078,9 @@ class StudioUI {
         await this.loadTransportState();
         await this.loadDeckSettings();
         await this.loadStateAudit();
+        if (!this.updateInfoLoaded && this.actions.serverAvailable) {
+            await this.checkForUpdates(false);
+        }
     }
 
     async loadTransportState(quiet = false) {
@@ -1685,6 +1772,7 @@ class StudioUI {
             this.updateServerStatus(e.detail.available);
             if (e.detail.available) {
                 this.pollDeviceStatus();
+                if (!this.updateInfoLoaded) this.checkForUpdates(false);
             }
         });
 
@@ -1741,6 +1829,23 @@ class StudioUI {
         document.getElementById('btn-close-system')?.addEventListener('click', () => {
             document.body.classList.remove('system-open');
             document.getElementById('btn-system')?.classList.remove('active');
+        });
+
+        document.getElementById('btn-update-banner')?.addEventListener('click', (event) => {
+            event.stopPropagation();
+            const target = this.latestUpdate?.url || this.latestUpdate?.release_url
+                || event.currentTarget.dataset.url;
+            if (target) window.open(target, '_blank', 'noopener');
+        });
+
+        document.getElementById('btn-check-update')?.addEventListener('click', () => {
+            this.checkForUpdates(true, { announce: true });
+        });
+
+        document.getElementById('btn-download-update')?.addEventListener('click', (event) => {
+            const target = this.latestUpdate?.url || this.latestUpdate?.release_url
+                || event.currentTarget.dataset.url;
+            if (target) window.open(target, '_blank', 'noopener');
         });
 
         document.getElementById('system-autostart-toggle')?.addEventListener('change', async (e) => {

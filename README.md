@@ -16,6 +16,7 @@ A network-connected macro control deck built around the ESP32-2432S028 CYD displ
 - **Windows actions** — open URLs (in the system default browser or a browser you choose per button) and apps/commands, keyboard shortcuts (Ctrl/Alt/Shift/Win combos, function/media keys), **multi-step macros with pauses** (built in the Studio step editor, executed server-side so ESP32 buttons can run them), **Home Assistant device control** (lights, switches, scripts, scenes… via REST API), OBS Studio control (WebSocket), Docker, ping/HTTP checks, custom scripts. If an app is already running, its window is restored and brought to the front instead of launching a second copy
 - **Wi-Fi or Bluetooth LE transport** — the deck reaches the companion over your LAN (Wi-Fi) or directly over Bluetooth LE as **`NaxusKey`** (no pairing needed). Bluetooth can run as the primary link with a warm Wi-Fi backup, or as **Bluetooth only (Wi-Fi off)** which turns the ESP32's Wi-Fi radio off completely
 - **Browser simulator + Studio editor** — design buttons, live widgets, and profiles; every Apply syncs to the server and the ESP32
+- **Built-in update check** — the companion itself checks GitHub Releases on startup and every 6 hours; when a newer version exists, the toolbar shows an **Update** button and **⚙ System → Updates** offers **Check now** plus a download link
 - **Hardened companion server** — rate limiting, CORS restricted to localhost, input validation, command-injection protection
 
 ## Project Structure
@@ -58,6 +59,7 @@ Get the latest release from **GitHub → Releases**:
 Click the **⚙ System** button in the web toolbar and turn on **Run in background**:
 - **Windows**: creates a Startup-folder shortcut (per-user, no admin) that launches minimized — no console popup at logon. Turn it off to remove it.
 - **Linux**: installs a `--user` systemd service. Turn it off to remove it.
+- The **Updates** row shows the running version and checks GitHub Releases automatically (on startup and every 6 hours); **Check now** forces an immediate check and **Download update** opens the installer when a newer release exists. The toolbar also shows an **Update** button whenever a newer version is available.
 - The **Quit** button in the same panel stops the server (relaunch it from the app menu / shortcut).
 
 > **Windows note:** the `.exe` is unsigned, so SmartScreen may show an "Unknown publisher" prompt on first run — click *More info → Run anyway*. The installer also auto-closes a running instance before updating.
@@ -259,6 +261,7 @@ Base URL: `http://<pc-ip>:8765`
 | Endpoint | Method | Purpose |
 | --- | --- | --- |
 | `/api/health` | GET | Server health check (includes `transport` and `bt_only`) |
+| `/api/update-check` | GET | Compare the companion version with the latest GitHub release (cached 6 h; `?force=1` checks now) |
 | `/api/system-stats` | GET | CPU/RAM stats for widgets |
 | `/api/get-profile` | GET | Active profile (ESP32 polls this; sends `X-Server-IP`) |
 | `/api/set-profile` | POST | Replace the active profile |
