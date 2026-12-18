@@ -700,6 +700,149 @@ def resolve_app_executable(app_name):
     return None
 
 
+BROWSER_DEFINITIONS = {
+    'chrome': {
+        'name': 'Google Chrome',
+        'windows': (r'Google\Chrome\Application\chrome.exe',),
+        'which': ('google-chrome', 'google-chrome-stable', 'chrome'),
+        'mac': ('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',),
+    },
+    'edge': {
+        'name': 'Microsoft Edge',
+        'windows': (r'Microsoft\Edge\Application\msedge.exe',),
+        'which': ('microsoft-edge', 'microsoft-edge-stable', 'msedge'),
+        'mac': ('/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',),
+    },
+    'firefox': {
+        'name': 'Mozilla Firefox',
+        'windows': (r'Mozilla Firefox\firefox.exe',),
+        'which': ('firefox',),
+        'mac': ('/Applications/Firefox.app/Contents/MacOS/firefox',),
+    },
+    'brave': {
+        'name': 'Brave',
+        'windows': (r'BraveSoftware\Brave-Browser\Application\brave.exe',),
+        'which': ('brave-browser', 'brave'),
+        'mac': ('/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',),
+    },
+    'vivaldi': {
+        'name': 'Vivaldi',
+        'windows': (r'Vivaldi\Application\vivaldi.exe',),
+        'which': ('vivaldi', 'vivaldi-stable'),
+        'mac': ('/Applications/Vivaldi.app/Contents/MacOS/Vivaldi',),
+    },
+    'opera': {
+        'name': 'Opera',
+        'windows': (r'Programs\Opera\opera.exe', r'Programs\Opera\launcher.exe'),
+        'which': ('opera',),
+        'mac': ('/Applications/Opera.app/Contents/MacOS/Opera',),
+    },
+    'chromium': {
+        'name': 'Chromium',
+        'windows': (r'Chromium\Application\chrome.exe',),
+        'which': ('chromium', 'chromium-browser'),
+        'mac': ('/Applications/Chromium.app/Contents/MacOS/Chromium',),
+    },
+}
+
+BROWSER_ALIASES = {
+    'google chrome': 'chrome',
+    'google-chrome': 'chrome',
+    'google-chrome-stable': 'chrome',
+    'chrome.exe': 'chrome',
+    'microsoft edge': 'edge',
+    'microsoft-edge': 'edge',
+    'microsoft-edge-stable': 'edge',
+    'msedge': 'edge',
+    'msedge.exe': 'edge',
+    'mozilla firefox': 'firefox',
+    'firefox.exe': 'firefox',
+    'brave-browser': 'brave',
+    'brave browser': 'brave',
+    'brave.exe': 'brave',
+    'vivaldi-stable': 'vivaldi',
+    'vivaldi.exe': 'vivaldi',
+    'opera.exe': 'opera',
+    'opera gx': 'opera',
+    'chromium-browser': 'chromium',
+    'chromium.exe': 'chromium',
+}
+
+
+def _canonical_browser_id(browser):
+    """Map a browser display name/alias/executable name to its stable id."""
+    value = str(browser or '').strip().lower()
+    if not value:
+        return ''
+    if value in BROWSER_DEFINITIONS:
+        return value
+    if value in BROWSER_ALIASES:
+        return BROWSER_ALIASES[value]
+    root, ext = os.path.splitext(os.path.basename(value))
+    if ext in ('.exe', '.com', '.cmd', '.bat'):
+        value = root
+    if value in BROWSER_DEFINITIONS:
+        return value
+    return BROWSER_ALIASES.get(value, '')
+
+
+def _browser_candidate_paths(browser_id):
+    spec = BROWSER_DEFINITIONS.get(browser_id)
+    if not spec:
+        return []
+    system = platform.system()
+    if system == 'Windows':
+        roots = [
+            os.environ.get('ProgramFiles', r'C:\Program Files'),
+            os.environ.get('ProgramFiles(x86)', r'C:\Program Files (x86)'),
+            os.environ.get('LOCALAPPDATA', ''),
+        ]
+        paths = []
+        for relative in spec.get('windows', ()):
+            for root in roots:
+                if root:
+                    candidate = os.path.join(root, relative)
+                    if candidate not in paths:
+                        paths.append(candidate)
+        return paths
+    if system == 'Darwin':
+        return list(spec.get('mac', ()))
+    return []
+
+
+def find_browser_executable(browser):
+    """Resolve a browser id, command or absolute path to an executable."""
+    raw = str(browser or '').strip()
+    if not raw:
+        return None
+    if os.path.isabs(raw):
+        return os.path.abspath(raw) if os.path.isfile(raw) else None
+    key = _canonical_browser_id(raw)
+    if key:
+        for candidate in _browser_candidate_paths(key):
+            if os.path.isfile(candidate):
+                return os.path.abspath(candidate)
+        for command in (key,) + tuple(BROWSER_DEFINITIONS[key].get('which', ())):
+            found = shutil.which(command)
+            if found:
+                return found
+        return None
+    # Custom command name (no path separators), e.g. librewolf.
+    if re.match(r'^[A-Za-z0-9._-]+$', raw):
+        return shutil.which(raw)
+    return None
+
+
+def _list_installed_browsers():
+    """Known browsers installed on this PC for the Studio URL picker."""
+    browsers = []
+    for key, spec in BROWSER_DEFINITIONS.items():
+        exe = find_browser_executable(key)
+        if exe:
+            browsers.append({'id': key, 'name': spec['name'], 'exe': exe})
+    return browsers
+
+
 # Virtual-key codes for the keyboard_shortcut action (Windows keybd_event)
 KEYBOARD_MODIFIERS = {'ctrl': 0x11, 'alt': 0x12, 'shift': 0x10, 'win': 0x5B}
 
@@ -825,9 +968,7 @@ def execute_macro(steps):
             valid, err = validate_url(url)
             if not valid:
                 return False, f'Step {index + 1} (open_url): Invalid URL: {err}'
-            import webbrowser
-            webbrowser.open(url)
-            ok, msg = True, 'Opened URL'
+            ok, msg = execute_open_url(url, step.get('browser', ''))
         elif step_type == 'run_command':
             ok, msg, _output = execute_run_command(
                 step.get('command', ''), step.get('shell', 'powershell'))
@@ -1493,6 +1634,43 @@ def focus_running_app(pids):
     return False
 
 
+def execute_open_url(url, browser=''):
+    """Open a URL in the system default browser or a chosen browser."""
+    url = (url or '').strip()
+    valid, error = validate_url(url)
+    if not valid:
+        return False, error or 'Invalid URL'
+
+    browser = str(browser or '').strip()
+    if not browser:
+        try:
+            import webbrowser
+            if webbrowser.open(url):
+                return True, 'Opened URL'
+            return False, 'Could not open the default browser'
+        except Exception as error:
+            log_request('ERROR', f'open_url: {str(error)}')
+            return False, 'Could not open the default browser'
+
+    exe = find_browser_executable(browser)
+    if not exe:
+        return False, f'Browser "{browser}" not found'
+    try:
+        kwargs = {'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL}
+        if platform.system() == 'Windows':
+            kwargs['creationflags'] = (subprocess.DETACHED_PROCESS |
+                                       subprocess.CREATE_NEW_PROCESS_GROUP)
+        subprocess.Popen([exe, url], **kwargs)
+        key = _canonical_browser_id(browser)
+        name = BROWSER_DEFINITIONS.get(key, {}).get('name', browser)
+        return True, f'Opened URL in {name}'
+    except FileNotFoundError:
+        return False, f'Browser "{browser}" not found'
+    except Exception as error:
+        log_request('ERROR', f'open_url: {str(error)}')
+        return False, 'Failed to open URL'
+
+
 def execute_open_app(app_name, args=None):
     app_name = (app_name or '').strip()
     args = args or []
@@ -1939,6 +2117,15 @@ def installed_apps():
     _installed_apps_cache['at'] = now
     _installed_apps_cache['apps'] = apps
     return jsonify({'success': True, 'apps': apps, 'cached': False})
+
+
+@app.route('/api/browsers', methods=['GET'])
+@rate_limit
+@_require_api_token
+def installed_browsers():
+    """Browsers installed on this PC for the Studio open_url picker."""
+    log_request('GET /api/browsers')
+    return jsonify({'success': True, 'browsers': _list_installed_browsers()})
 
 
 @app.route('/api/system-stats', methods=['GET'])
@@ -4221,9 +4408,12 @@ def execute_action():
             valid, error = validate_url(url)
             if not valid:
                 return jsonify({'success': False, 'error': f'Invalid URL: {error}'}), 400
-            import webbrowser
-            webbrowser.open(url)
-            return jsonify({'success': True, 'message': 'Opened URL'})
+            success, message = execute_open_url(url, action_config.get('browser', ''))
+            return jsonify({
+                'success': success,
+                'message': message,
+                'error': None if success else message
+            }), (200 if success else 400)
 
         elif action_type == 'open_app':
             success, message = execute_open_app(action_config.get('app', ''), action_config.get('args', []))

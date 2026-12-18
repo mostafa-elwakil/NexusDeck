@@ -2311,6 +2311,13 @@ class StudioUI {
                     <label>URL</label>
                     <input type="text" id="action-url" class="form-control" placeholder="https://example.com" value="${this.attrValue(existingAction?.url)}">
                 </div>
+                <div class="form-group">
+                    <label>Browser</label>
+                    <select id="action-browser" class="form-control">
+                        <option value="">System default</option>
+                    </select>
+                    <small id="action-browser-hint" style="opacity: 0.7;">Choose which browser opens the URL. Leave on System default to use your PC's default browser.</small>
+                </div>
             `,
             'open_app': `
                 <div class="form-group">
@@ -2643,6 +2650,10 @@ class StudioUI {
             this.setupOpenAppPicker();
         }
 
+        if (actionType === 'open_url') {
+            this.setupBrowserPicker(existingAction);
+        }
+
         if (actionType === 'switch_profile') {
             this.setupProfilePicker();
         }
@@ -2822,6 +2833,45 @@ class StudioUI {
         const input = document.getElementById('action-keys');
         const button = document.getElementById('btn-capture-keys');
         button?.addEventListener('click', () => this.captureKeyCombo(input, button));
+    }
+
+    async setupBrowserPicker(existingAction = null) {
+        const picker = document.getElementById('action-browser');
+        if (!picker) return;
+        const current = String(existingAction?.browser || '').trim();
+        const hint = document.getElementById('action-browser-hint');
+        const buildOptions = (browsers) => {
+            let html = '<option value="">System default</option>';
+            for (const browser of browsers || []) {
+                const id = String(browser.id || '').trim();
+                if (!id) continue;
+                const name = browser.name || id;
+                html += `<option value="${this.escapeHtml(id)}">${this.escapeHtml(name)}</option>`;
+            }
+            if (current && !(browsers || []).some((browser) => String(browser.id || '').trim() === current)) {
+                html += `<option value="${this.escapeHtml(current)}">${this.escapeHtml(current)}</option>`;
+            }
+            return html;
+        };
+        try {
+            const response = await fetch(`${this.actions.serverUrl}/api/browsers`);
+            const result = await response.json();
+            if (!response.ok || !result.success) {
+                throw new Error(result.error || 'Failed to list browsers');
+            }
+            const browsers = Array.isArray(result.browsers) ? result.browsers : [];
+            picker.innerHTML = buildOptions(browsers);
+            picker.value = current;
+            if (!browsers.length && hint) {
+                hint.textContent = 'No browsers detected automatically — System default will be used.';
+            }
+        } catch (error) {
+            picker.innerHTML = buildOptions([]);
+            picker.value = current;
+            if (hint) {
+                hint.textContent = 'Browser list unavailable — System default will be used.';
+            }
+        }
     }
 
     async setupOpenAppPicker() {
@@ -3285,7 +3335,12 @@ class StudioUI {
 
     buildActionFromInputs(actionType) {
         const actions = {
-            'open_url': () => ({ type: 'open_url', url: document.getElementById('action-url').value }),
+            'open_url': () => {
+                const action = { type: 'open_url', url: document.getElementById('action-url').value };
+                const browser = (document.getElementById('action-browser')?.value || '').trim();
+                if (browser) action.browser = browser;
+                return action;
+            },
             'open_app': () => ({ type: 'open_app', app: document.getElementById('action-app').value }),
             'run_command': () => ({
                 type: 'run_command',

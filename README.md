@@ -13,7 +13,7 @@ A network-connected macro control deck built around the ESP32-2432S028 CYD displ
 - **Pomodoro timer with full control + dedicated full-screen page** — focus / short break / long break cycles, configurable durations, tap = start/pause, double-tap = reset, hold = open page (START/PAUSE, RESET, BACK); phase end triggers a **backlight blink alert**
 - **Profile switching from the ESP32** — a `Switch Profile` button cycles through all profiles (or jumps to a named one) and both screens update instantly
 - **Background color control** — per-profile background synced from the web, overridable from the ESP32 setup portal color picker
-- **Windows actions** — open URLs/apps/commands, keyboard shortcuts (Ctrl/Alt/Shift/Win combos, function/media keys), **multi-step macros with pauses** (built in the Studio step editor, executed server-side so ESP32 buttons can run them), **Home Assistant device control** (lights, switches, scripts, scenes… via REST API), OBS Studio control (WebSocket), Docker, ping/HTTP checks, custom scripts. If an app is already running, its window is restored and brought to the front instead of launching a second copy
+- **Windows actions** — open URLs (in the system default browser or a browser you choose per button) and apps/commands, keyboard shortcuts (Ctrl/Alt/Shift/Win combos, function/media keys), **multi-step macros with pauses** (built in the Studio step editor, executed server-side so ESP32 buttons can run them), **Home Assistant device control** (lights, switches, scripts, scenes… via REST API), OBS Studio control (WebSocket), Docker, ping/HTTP checks, custom scripts. If an app is already running, its window is restored and brought to the front instead of launching a second copy
 - **Wi-Fi or Bluetooth LE transport** — the deck reaches the companion over your LAN (Wi-Fi) or directly over Bluetooth LE as **`NaxusKey`** (no pairing needed). Bluetooth can run as the primary link with a warm Wi-Fi backup, or as **Bluetooth only (Wi-Fi off)** which turns the ESP32's Wi-Fi radio off completely
 - **Browser simulator + Studio editor** — design buttons, live widgets, and profiles; every Apply syncs to the server and the ESP32
 - **Hardened companion server** — rate limiting, CORS restricted to localhost, input validation, command-injection protection
@@ -268,6 +268,7 @@ Base URL: `http://<pc-ip>:8765`
 | `/api/set-background` | POST | Update active profile background color (`#rrggbb`) |
 | `/api/set-esp-ip` | POST | Record the ESP32 address |
 | `/api/open-app` | POST | Open an application (focuses an already-running instance instead of relaunching) |
+| `/api/browsers` | GET | Browsers detected on the companion PC for the Studio URL picker |
 | `/api/bt/status` | GET | Bluetooth link state (phase, device, Wi-Fi backup address) |
 | `/api/bt/connect` | POST | Scan for and connect to `NaxusKey` over Bluetooth LE |
 | `/api/bt/disconnect` | POST | Disconnect the Bluetooth LE link |

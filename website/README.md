@@ -103,7 +103,7 @@ double-clicking `index.html` works offline.
 ## Notes
 
 - Fonts use system stacks only — nothing is fetched from the network.
-- Feature copy covers Wi-Fi and Bluetooth LE (`NaxusKey`), Bluetooth-only mode (Wi-Fi radio off), and focusing already-running apps instead of relaunching them.
+- Feature copy covers Wi-Fi and Bluetooth LE (`NaxusKey`), Bluetooth-only mode (Wi-Fi radio off), browser choice for URLs, and focusing already-running apps instead of relaunching them.
 - The Arabic FAQ line is `dir="rtl"` and `lang="ar"` for correct rendering.
 - Colors: background `#101320`, accent teal `#008080` (matches the LED matrix
   default color).

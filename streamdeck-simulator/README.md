@@ -24,7 +24,7 @@ A realistic 3D virtual macro control deck simulator that runs entirely in the br
 ### 🚀 أنواع الإجراءات / Action Types
 
 1. **إجراءات النظام** / System Actions:
-   - فتح روابط (Open URLs)
+   - فتح روابط (Open URLs) — مع اختيار المتصفح لكل زر أو المتصفح الافتراضي / choose a browser per button or use the system default
    - تشغيل برامج (Launch Applications)
    - تنفيذ أوامر PowerShell/CMD (Execute Shell Commands)
    - نسخ نصوص (Copy Text to Clipboard)
@@ -214,6 +214,29 @@ The Companion Server provides API endpoints for advanced actions.
 
 إذا كان التطبيق مفتوحاً بالفعل، تُحضر نافذته إلى المقدمة (وتُستعاد إن كانت مصغّرة) بدلاً من فتح نسخة ثانية.
 If the app is already running, its window is brought to the front (restored if minimized) instead of starting a second copy.
+
+#### `GET /api/browsers`
+قائمة المتصفحات المكتشفة على هذا الجهاز لاختيار متصفح فتح الروابط في الاستوديو / Browsers detected on this PC for the Studio open-url picker
+
+```json
+{
+  "success": true,
+  "browsers": [
+    { "id": "chrome", "name": "Google Chrome", "exe": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" },
+    { "id": "edge", "name": "Microsoft Edge", "exe": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe" }
+  ]
+}
+```
+
+لاختيار المتصفح عند فتح رابط أرسل حقل `browser` مع إجراء `open_url` (قيمة فارغة = المتصفح الافتراضي):
+To choose the browser for a URL send `browser` with the `open_url` action (empty = system default):
+
+```json
+{
+  "actionType": "open_url",
+  "actionData": "{\"url\": \"https://example.com\", \"browser\": \"chrome\"}"
+}
+```
 
 #### `POST /api/run-command`
 تنفيذ أمر / Execute a command

@@ -128,7 +128,28 @@ class ActionsEngine {
             throw new Error('URL not specified');
         }
 
-        // Open in new tab
+        const browser = String(action.browser || '').trim();
+        if (browser) {
+            if (!this.serverAvailable) {
+                throw new Error('Companion server required for the selected browser');
+            }
+            const response = await fetch(`${this.serverUrl}/api/execute-action`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    actionType: 'open_url',
+                    actionData: JSON.stringify({ url, browser })
+                })
+            });
+            const result = await response.json();
+            if (!response.ok || !result.success) {
+                throw new Error(result.error || 'Failed to open URL in selected browser');
+            }
+            this.showNotification('Opened URL', `${browser} · ${url}`);
+            return;
+        }
+
+        // Default browser: open in a new tab
         window.open(url, '_blank', 'noopener,noreferrer');
         await this.delay(200); // Small delay for visual feedback
     }
