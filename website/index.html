@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>NexusDeck — Turn a $10 ESP32 screen into your own Stream Deck</title>
-    <meta name="description" content="NexusDeck turns an ESP32 Cheap Yellow Display (ESP32-2432S028R) into an 8x4 macro deck with live widgets and a WS2812B LED matrix — offline on your LAN, free and open source.">
+    <meta name="description" content="NexusDeck turns an ESP32 Cheap Yellow Display (ESP32-2432S028R) into an 8x4 macro deck with live widgets and a WS2812B LED matrix — over Wi-Fi or Bluetooth LE, offline, free and open source.">
     <meta name="author" content="Mostafa Elwakil">
     <meta name="publisher" content="Mostafa Elwakil">
     <link rel="stylesheet" href="assets/style.css">
@@ -34,8 +34,9 @@
                 <h1>Turn a <span class="accent">$10 ESP32 screen</span> into your own Stream&nbsp;Deck</h1>
                 <p class="subline">
                     NexusDeck turns the ESP32-2432S028R "Cheap Yellow Display" into an 8×4 macro deck
-                    with live widgets and an 8×8 LED matrix — synced by a free companion server on
-                    your own LAN. No cloud, no subscriptions, fully open source.
+                    with live widgets and an 8×8 LED matrix — synced by a free companion server over
+                    your own LAN or directly over Bluetooth LE as <strong>NaxusKey</strong>. No cloud,
+                    no subscriptions, fully open source.
                 </p>
                 <div class="hero-ctas">
                     <a class="btn btn-primary" href="https://github.com/mostafa-elwakil/NexusDeck/releases/latest/download/NexusDeck-Setup-latest-windows-x64.exe" data-download="installer">Download for Windows</a>
@@ -43,7 +44,8 @@
                 </div>
                 <div class="hero-badges">
                     <span>✓ Free core &amp; open source</span>
-                    <span>✓ 100% offline / LAN</span>
+                    <span>✓ Wi-Fi or Bluetooth LE</span>
+                    <span>✓ 100% offline</span>
                     <span>✓ Windows + Linux server</span>
                 </div>
             </div>
@@ -91,7 +93,7 @@
                     <article class="feature-card reveal">
                         <span class="icon" aria-hidden="true">🖥️</span>
                         <h3>PC actions</h3>
-                        <p>Launch apps, open URLs, run commands and fire macros on your computer straight from the deck.</p>
+                        <p>Launch apps, open URLs, run commands and fire macros on your computer straight from the deck. If an app is already open, its window comes to the front instead of opening a second copy.</p>
                     </article>
                     <article class="feature-card reveal">
                         <span class="icon" aria-hidden="true">🎬</span>
@@ -107,6 +109,11 @@
                         <span class="icon" aria-hidden="true">💡</span>
                         <h3>WS2812B LED matrix</h3>
                         <p>An 8×8 matrix (GPIO22) with WLED-style presets: rainbow, fire, comet, twinkle, confetti, marquee, gradient, chase and breathe.</p>
+                    </article>
+                    <article class="feature-card reveal">
+                        <span class="icon" aria-hidden="true">📶</span>
+                        <h3>Wi-Fi or Bluetooth LE (NaxusKey)</h3>
+                        <p>Connect over your LAN or directly over Bluetooth LE as <strong>NaxusKey</strong> — no pairing, no router. Bluetooth can keep Wi-Fi as a backup, or run <strong>Bluetooth only</strong> with the Wi-Fi radio turned off.</p>
                     </article>
                     <article class="feature-card reveal">
                         <span class="icon" aria-hidden="true">🔒</span>
@@ -129,11 +136,11 @@
                 <div class="steps">
                     <article class="step reveal">
                         <h3>Flash the ESP32</h3>
-                        <p>Get the firmware using the download button above and flash it to an ESP32-2432S028R (2.8" touch) "Cheap Yellow Display".</p>
+                        <p>Get the firmware using the download button above and flash it to an ESP32-2432S028R (2.8" touch) "Cheap Yellow Display". Choose Wi-Fi or Bluetooth-only mode at first boot.</p>
                     </article>
                     <article class="step reveal">
                         <h3>Install the companion</h3>
-                        <p>Run the signed Windows installer or the Linux script. It runs a free local server that keeps everything in sync.</p>
+                        <p>Run the signed Windows installer or the Linux script. It runs a free local server that keeps everything in sync — over Wi-Fi or Bluetooth LE as <strong>NaxusKey</strong>.</p>
                     </article>
                     <article class="step reveal">
                         <h3>Open https://nexusdeck/ and drag buttons</h3>
@@ -184,6 +191,7 @@
                             <li>✓ Full web Studio — all 32 keys</li>
                             <li>✓ Live widgets: clock, prayer times, Pomodoro, timer</li>
                             <li>✓ PC actions, OBS control, Spotify &amp; Calendar</li>
+                            <li>✓ Wi-Fi or Bluetooth LE (NaxusKey) transport</li>
                             <li>✓ WS2812B LED matrix presets</li>
                             <li>✓ Windows + Linux companion server</li>
                             <li>✓ Community support on GitHub</li>
@@ -229,7 +237,13 @@
                     <details class="reveal" open>
                         <summary>Do I need the internet?</summary>
                         <div class="answer">
-                            <p>No. NexusDeck runs entirely on your local network over HTTPS at <strong>https://nexusdeck/</strong>. Your deck config, widgets and LED matrix all talk to the companion server on your own LAN — no cloud involved. (Only the Spotify and Calendar integrations reach out to their own APIs if you enable them.)</p>
+                            <p>No. NexusDeck runs entirely on your local network over HTTPS at <strong>https://nexusdeck/</strong>, or directly over Bluetooth LE as <strong>NaxusKey</strong>. Your deck config, widgets and LED matrix all talk to the companion server on your own LAN — no cloud involved. (Only the Spotify and Calendar integrations reach out to their own APIs if you enable them.)</p>
+                        </div>
+                    </details>
+                    <details class="reveal">
+                        <summary>Does it work without Wi-Fi?</summary>
+                        <div class="answer">
+                            <p>Yes. The ESP32 advertises as <strong>NaxusKey</strong> over Bluetooth LE with no pairing, so the companion can connect directly. Pick <strong>Bluetooth</strong> to keep Wi-Fi as an automatic backup, or <strong>Bluetooth only</strong> to turn the ESP32's Wi-Fi radio off completely. Music streaming still needs Wi-Fi; buttons, profiles, LEDs and stats work over Bluetooth.</p>
                         </div>
                     </details>
                     <details class="reveal">

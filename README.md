@@ -13,7 +13,8 @@ A network-connected macro control deck built around the ESP32-2432S028 CYD displ
 - **Pomodoro timer with full control + dedicated full-screen page** — focus / short break / long break cycles, configurable durations, tap = start/pause, double-tap = reset, hold = open page (START/PAUSE, RESET, BACK); phase end triggers a **backlight blink alert**
 - **Profile switching from the ESP32** — a `Switch Profile` button cycles through all profiles (or jumps to a named one) and both screens update instantly
 - **Background color control** — per-profile background synced from the web, overridable from the ESP32 setup portal color picker
-- **Windows actions** — open URLs/apps/commands, keyboard shortcuts (Ctrl/Alt/Shift/Win combos, function/media keys), **multi-step macros with pauses** (built in the Studio step editor, executed server-side so ESP32 buttons can run them), **Home Assistant device control** (lights, switches, scripts, scenes… via REST API), OBS Studio control (WebSocket), Docker, ping/HTTP checks, custom scripts
+- **Windows actions** — open URLs/apps/commands, keyboard shortcuts (Ctrl/Alt/Shift/Win combos, function/media keys), **multi-step macros with pauses** (built in the Studio step editor, executed server-side so ESP32 buttons can run them), **Home Assistant device control** (lights, switches, scripts, scenes… via REST API), OBS Studio control (WebSocket), Docker, ping/HTTP checks, custom scripts. If an app is already running, its window is restored and brought to the front instead of launching a second copy
+- **Wi-Fi or Bluetooth LE transport** — the deck reaches the companion over your LAN (Wi-Fi) or directly over Bluetooth LE as **`NaxusKey`** (no pairing needed). Bluetooth can run as the primary link with a warm Wi-Fi backup, or as **Bluetooth only (Wi-Fi off)** which turns the ESP32's Wi-Fi radio off completely
 - **Browser simulator + Studio editor** — design buttons, live widgets, and profiles; every Apply syncs to the server and the ESP32
 - **Hardened companion server** — rate limiting, CORS restricted to localhost, input validation, command-injection protection
 
@@ -30,7 +31,7 @@ esp32-micropython/    MicroPython alternative implementation
 ## Requirements
 
 - ESP32-2432S028 / CYD board
-- Windows PC on the same network as the ESP32 (**2.4 GHz** Wi-Fi — ESP32 does not support 5 GHz)
+- Windows PC on the same network as the ESP32 for Wi-Fi (**2.4 GHz** — ESP32 does not support 5 GHz), or nearby for Bluetooth LE (no network required)
 - Python 3.8 or newer
 - PlatformIO (for firmware builds)
 - USB cable and an available serial port
@@ -98,13 +99,27 @@ captive portal — `esp32-firmware/include/config.h` values are **ignored** by t
 4. Open **`http://192.168.4.1`** and enter:
    - your home/office Wi-Fi SSID + password,
    - **Server URL**, e.g. `http://192.168.1.50:8765` (your PC’s LAN IP — find it with `ipconfig`),
-   - **Background color** from the picker (or leave it to follow the active profile).
+   - **Background color** from the picker (or leave it to follow the active profile),
+   - optionally tick **Use Bluetooth only - Wi-Fi off** to skip Wi-Fi entirely and turn its radio off.
 5. Save — the ESP32 restarts and connects automatically. Settings persist across reboots.
 
 To change settings later, **hold the top status bar for ~2.5 seconds** to reopen the portal.
 
 > If the server PC gets a new DHCP address, just reopen the portal and update the Server URL —
 > or reserve a static IP for the PC in your router to avoid this entirely.
+
+### Bluetooth LE (optional, no Wi-Fi needed)
+
+The ESP32 also speaks Bluetooth LE directly to the companion — no pairing, no router, no setup portal:
+
+- The device always advertises as **`NaxusKey`** (shown on the boot splash); the status bar shows a **BT** dot — cyan while connected, orange while advertising.
+- Switch transport from the Studio selector:
+  - **Wi-Fi (LAN)** — classic LAN transport.
+  - **Bluetooth** — Bluetooth is primary; the deck keeps its Wi-Fi link warm as an automatic backup if Bluetooth drops.
+  - **Bluetooth only (Wi-Fi off)** — Bluetooth only, with the Wi-Fi radio turned off completely.
+- The companion scans for `NaxusKey` as soon as Bluetooth is selected; every API call travels over the BLE tunnel unchanged, and manual controls are at `/api/bt/connect`, `/api/bt/disconnect` and `/api/bt/status`.
+- Bluetooth carries control only (buttons, profiles, LEDs, stats); music streaming always needs Wi-Fi.
+- If Wi-Fi fails at boot, the BLE link starts automatically as a rescue path.
 
 ## Build and Upload Firmware
 
@@ -193,7 +208,7 @@ The CYD display uses these hardware connections:
 ## Use the Device
 
 1. Start the simulator server.
-2. Power the ESP32 and complete the Wi-Fi setup portal (first boot only).
+2. Power the ESP32 and complete the Wi-Fi setup portal (first boot only), or use Bluetooth-only mode with no Wi-Fi at all.
 3. Open `http://localhost:8765/` in a browser.
 4. Press `Ctrl+E` for Studio mode, edit buttons, and click **Apply Changes** — the ESP32 updates within ~1 second.
 5. Touch a button on the ESP32 to execute its configured action on the companion computer.
@@ -243,7 +258,7 @@ Base URL: `http://<pc-ip>:8765`
 
 | Endpoint | Method | Purpose |
 | --- | --- | --- |
-| `/api/health` | GET | Server health check |
+| `/api/health` | GET | Server health check (includes `transport` and `bt_only`) |
 | `/api/system-stats` | GET | CPU/RAM stats for widgets |
 | `/api/get-profile` | GET | Active profile (ESP32 polls this; sends `X-Server-IP`) |
 | `/api/set-profile` | POST | Replace the active profile |
@@ -252,7 +267,10 @@ Base URL: `http://<pc-ip>:8765`
 | `/api/settings` | GET/POST | Server/device settings database |
 | `/api/set-background` | POST | Update active profile background color (`#rrggbb`) |
 | `/api/set-esp-ip` | POST | Record the ESP32 address |
-| `/api/open-app` | POST | Open an application |
+| `/api/open-app` | POST | Open an application (focuses an already-running instance instead of relaunching) |
+| `/api/bt/status` | GET | Bluetooth link state (phase, device, Wi-Fi backup address) |
+| `/api/bt/connect` | POST | Scan for and connect to `NaxusKey` over Bluetooth LE |
+| `/api/bt/disconnect` | POST | Disconnect the Bluetooth LE link |
 | `/api/keypress` | POST | Send a keyboard shortcut, e.g. `{"keys": "ctrl+c"}` |
 | `/api/ha-control` | POST | Call an HA service, e.g. `{"domain":"light","service":"turn_on","entity_id":"light.bedroom"}` |
 | `/api/ha-status` | POST | Check Home Assistant connectivity and token validity |
@@ -398,7 +416,7 @@ node --test tests/profiles.test.js        # web: boot pulls server truth, never 
 
 ## Notes
 
-- The ESP32 and computer must be on the same network.
+- For Wi-Fi, the ESP32 and computer must be on the same 2.4 GHz network; Bluetooth LE needs no network or pairing — just proximity to the companion computer.
 - The grid is locked to 4×3 on both web and ESP32 — it cannot be resized.
 - Keep `esp32-firmware/include/config.h` private (it is ignored by Git).
 - The companion server executes configured computer actions, so run it only on a trusted network.
