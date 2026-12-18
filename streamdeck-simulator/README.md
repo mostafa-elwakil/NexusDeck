@@ -212,6 +212,9 @@ The Companion Server provides API endpoints for advanced actions.
 }
 ```
 
+إذا كان التطبيق مفتوحاً بالفعل، تُحضر نافذته إلى المقدمة (وتُستعاد إن كانت مصغّرة) بدلاً من فتح نسخة ثانية.
+If the app is already running, its window is brought to the front (restored if minimized) instead of starting a second copy.
+
 #### `POST /api/run-command`
 تنفيذ أمر / Execute a command
 

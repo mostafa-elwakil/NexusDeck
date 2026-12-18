@@ -1239,6 +1239,260 @@ def ha_status_check(url_override=''):
     return True, 'Home Assistant reachable'
 
 
+# Some launch targets do not use their own name for the running process:
+# Windows Terminal is a Store alias for WindowsTerminal.exe, Teams has two
+# package names, and .cmd launchers run inside cmd.exe.
+PROCESS_NAME_ALIASES = {
+    'wt': ('windowsterminal.exe', 'openconsole.exe'),
+    'wt.exe': ('windowsterminal.exe', 'openconsole.exe'),
+    'ms-teams.exe': ('ms-teams.exe', 'teams.exe'),
+    'teams.exe': ('teams.exe', 'ms-teams.exe'),
+    'calc.exe': ('calculatorapp.exe', 'calculator.exe', 'calc.exe'),
+    'code.cmd': ('code.exe',),
+}
+
+
+def _app_process_name_variants(app_name, resolved_app):
+    """Process names that mean "this app is already running"."""
+    variants = set()
+    for value in (resolved_app, app_name):
+        base = os.path.basename((value or '').strip()).lower()
+        if not base:
+            continue
+        variants.add(base)
+        root, ext = os.path.splitext(base)
+        if ext in ('.exe', '.com'):
+            variants.add(root)
+
+    for alias in APP_ALIASES.get((app_name or '').lower(), []):
+        base = os.path.basename(alias).lower()
+        if not base:
+            continue
+        variants.add(base)
+        root, ext = os.path.splitext(base)
+        if ext in ('.exe', '.com'):
+            variants.add(root)
+
+    for key in list(variants):
+        variants.update(PROCESS_NAME_ALIASES.get(key, ()))
+    return variants
+
+
+def find_running_app_pids(app_name, resolved_app):
+    """PIDs of the app if it is already running (this server excluded).
+
+    Matches by process name, by full executable path and by wrapper script
+    command line. Chromium/Electron child processes (``--type=renderer``,
+    ``--type=gpu-process`` ...) are ignored so a background helper is not
+    mistaken for the app's window.
+    """
+    if not resolved_app:
+        return []
+
+    # In a dev run the server itself is python.exe; that interpreter is not a
+    # reusable GUI app, so never treat other Python processes as "already open".
+    if not getattr(sys, 'frozen', False):
+        try:
+            if os.path.normcase(os.path.abspath(resolved_app)) == \
+                    os.path.normcase(os.path.abspath(sys.executable)):
+                return []
+        except Exception:
+            pass
+
+    target_path = os.path.normcase(os.path.abspath(resolved_app))
+    script = os.path.splitext(target_path)[1].lower() in ('.cmd', '.bat')
+    names = _app_process_name_variants(app_name, resolved_app)
+    own_pid = os.getpid()
+    pids = []
+
+    for proc in psutil.process_iter(['pid', 'name', 'exe']):
+        try:
+            info = proc.info
+            pid = info.get('pid')
+            if not pid or pid == own_pid:
+                continue
+            name = (info.get('name') or '').lower()
+
+            if script:
+                if not name.startswith(('cmd', 'powershell', 'pwsh')):
+                    continue
+                cmdline = proc.cmdline()
+                if any(target_path in os.path.normcase(str(arg))
+                       for arg in cmdline if arg):
+                    pids.append(pid)
+                continue
+
+            exe = info.get('exe') or ''
+            if name not in names and not (
+                    exe and os.path.normcase(os.path.abspath(exe)) == target_path):
+                continue
+            # Read the command line only for a matching candidate: on Windows
+            # this is the expensive part of process discovery.
+            cmdline = proc.cmdline()
+            if any('--type=' in str(arg).lower() for arg in cmdline):
+                continue
+            pids.append(pid)
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            continue
+    return pids
+
+
+def _focus_windows_app_windows(pids):
+    """Restore + foreground a top-level window owned by one of ``pids``."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL('user32', use_last_error=True)
+        kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        EnumWindowsProc = ctypes.WINFUNCTYPE(
+            wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        user32.EnumWindows.argtypes = [EnumWindowsProc, wintypes.LPARAM]
+        user32.EnumWindows.restype = wintypes.BOOL
+        user32.GetWindowThreadProcessId.argtypes = [
+            wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        user32.GetWindowTextLengthW.restype = ctypes.c_int
+        user32.GetWindowTextW.argtypes = [
+            wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        user32.GetWindowTextW.restype = ctypes.c_int
+        user32.IsWindowVisible.argtypes = [wintypes.HWND]
+        user32.IsWindowVisible.restype = wintypes.BOOL
+        user32.IsIconic.argtypes = [wintypes.HWND]
+        user32.IsIconic.restype = wintypes.BOOL
+        user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.ShowWindow.restype = wintypes.BOOL
+        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        user32.SetForegroundWindow.restype = wintypes.BOOL
+        user32.BringWindowToTop.argtypes = [wintypes.HWND]
+        user32.BringWindowToTop.restype = wintypes.BOOL
+        user32.SwitchToThisWindow.argtypes = [wintypes.HWND, wintypes.BOOL]
+        user32.SwitchToThisWindow.restype = None
+        user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.GetWindowLongW.restype = ctypes.c_long
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.AttachThreadInput.argtypes = [
+            wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+        user32.AttachThreadInput.restype = wintypes.BOOL
+        kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+    except Exception:
+        return False
+
+    pid_set = set(pids)
+    candidates = []
+    GWL_EXSTYLE = -20
+    WS_EX_TOOLWINDOW = 0x00000080
+    SW_SHOW = 5
+    SW_RESTORE = 9
+
+    @EnumWindowsProc
+    def _collect(hwnd, _lparam):
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value not in pid_set:
+            return True
+        if user32.GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW:
+            return True
+        title_len = user32.GetWindowTextLengthW(hwnd)
+        title = ''
+        if title_len > 0:
+            buf = ctypes.create_unicode_buffer(title_len + 1)
+            user32.GetWindowTextW(hwnd, buf, title_len + 1)
+            title = (buf.value or '').strip()
+        visible = bool(user32.IsWindowVisible(hwnd))
+        # Ignore hidden helper windows with no title, but keep hidden titled
+        # windows: apps minimised to the tray still own one.
+        if not visible and not title:
+            return True
+        candidates.append((0 if visible else 1,
+                           0 if not user32.IsIconic(hwnd) else 1,
+                           0 if title else 1,
+                           hwnd))
+        return True
+
+    user32.EnumWindows(_collect, 0)
+    if not candidates:
+        return False
+
+    candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+    hwnd = candidates[0][3]
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, SW_RESTORE)
+    else:
+        user32.ShowWindow(hwnd, SW_SHOW)
+
+    # SetForegroundWindow is refused while another app owns the foreground;
+    # attach to its input queue first, then restore the normal state.
+    foreground = user32.GetForegroundWindow()
+    fg_thread = user32.GetWindowThreadProcessId(foreground, None) \
+        if foreground else 0
+    current_thread = kernel32.GetCurrentThreadId()
+    attached = False
+    if fg_thread and fg_thread != current_thread:
+        attached = bool(user32.AttachThreadInput(
+            current_thread, fg_thread, True))
+    try:
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+        user32.SwitchToThisWindow(hwnd, True)
+    finally:
+        if attached:
+            user32.AttachThreadInput(current_thread, fg_thread, False)
+    return True
+
+
+def _focus_linux_app_window(pids):
+    """Restore + activate a window owned by one of ``pids`` (X11)."""
+    pid_set = set(pids)
+    wmctrl = shutil.which('wmctrl')
+    if wmctrl:
+        try:
+            result = subprocess.run([wmctrl, '-lp'], capture_output=True,
+                                    text=True, timeout=3)
+            for line in result.stdout.splitlines():
+                parts = line.split(None, 4)
+                if len(parts) >= 5 and parts[2].isdigit() \
+                        and int(parts[2]) in pid_set:
+                    subprocess.run([wmctrl, '-ia', parts[0]],
+                                   stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=3)
+                    return True
+        except Exception:
+            pass
+
+    xdotool = shutil.which('xdotool')
+    if xdotool:
+        for pid in pid_set:
+            try:
+                result = subprocess.run(
+                    [xdotool, 'search', '--pid', str(pid)],
+                    capture_output=True, text=True, timeout=3)
+                window_ids = result.stdout.split()
+                if window_ids:
+                    subprocess.run(
+                        [xdotool, 'windowactivate', '--sync', window_ids[0]],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL, timeout=3)
+                    return True
+            except Exception:
+                continue
+    return False
+
+
+def focus_running_app(pids):
+    """Bring an already-running app to the foreground. True when a window
+    was found and activated, False when it has no window to show."""
+    if not pids:
+        return False
+    if platform.system() == 'Windows':
+        return _focus_windows_app_windows(pids)
+    if platform.system() == 'Linux':
+        return _focus_linux_app_window(pids)
+    return False
+
+
 def execute_open_app(app_name, args=None):
     app_name = (app_name or '').strip()
     args = args or []
@@ -1260,6 +1514,24 @@ def execute_open_app(app_name, args=None):
     valid, error = validate_arguments(args)
     if not valid:
         return False, error
+
+    # Reuse a running instance: the deck button brings the app forward instead
+    # of starting a second copy. A process with no window (a background helper
+    # or a tray-only app without a titled window) is still reported as running,
+    # never launched again.
+    try:
+        running_pids = find_running_app_pids(app_name, resolved_app)
+    except Exception as error:
+        log_request('ERROR', f'open_app lookup: {str(error)}')
+        running_pids = []
+    if running_pids:
+        if focus_running_app(running_pids):
+            log_request('POST /api/open-app',
+                        f'{app_name} already running (pid={running_pids[0]}) - focused')
+            return True, f'{app_name} is already running - brought to front'
+        log_request('POST /api/open-app',
+                    f'{app_name} already running (pid={running_pids[0]}) - no window')
+        return True, f'{app_name} is already running'
 
     # Launch from the exe's own folder: programs like OBS Studio resolve
     # data files (locale/en-US.ini, ...) relative to the working directory.

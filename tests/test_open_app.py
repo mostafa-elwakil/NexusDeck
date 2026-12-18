@@ -64,6 +64,65 @@ class OpenAppCwdTest(unittest.TestCase):
                          os.path.dirname(os.path.abspath(fake_bat)))
 
 
+class _FakeProc:
+    def __init__(self, **info):
+        self.info = {key: info.get(key) for key in ('pid', 'name', 'exe')}
+        self._cmdline = info.get('cmdline', [])
+
+    def cmdline(self):
+        return self._cmdline
+
+
+class OpenAppReuseTest(unittest.TestCase):
+    def test_running_app_is_focused_and_not_relaunched(self):
+        with mock.patch.object(server, 'resolve_app_executable',
+                               return_value=r'C:\Program Files\obs-studio\bin\64bit\obs64.exe'), \
+             mock.patch.object(server, 'find_running_app_pids',
+                               return_value=[4242]), \
+             mock.patch.object(server, 'focus_running_app',
+                               return_value=True) as focus, \
+             mock.patch('subprocess.Popen') as popen:
+            ok, message = server.execute_open_app('obs64', [])
+        self.assertTrue(ok)
+        self.assertIn('already running', message)
+        focus.assert_called_once_with([4242])
+        popen.assert_not_called()
+
+    def test_running_app_without_window_is_not_relaunched(self):
+        with mock.patch.object(server, 'resolve_app_executable',
+                               return_value=r'C:\Program Files\obs-studio\bin\64bit\obs64.exe'), \
+             mock.patch.object(server, 'find_running_app_pids',
+                               return_value=[4242]), \
+             mock.patch.object(server, 'focus_running_app',
+                               return_value=False), \
+             mock.patch('subprocess.Popen') as popen:
+            ok, message = server.execute_open_app('obs64', [])
+        self.assertTrue(ok)
+        self.assertIn('already running', message)
+        popen.assert_not_called()
+
+    def test_find_running_pids_skips_chromium_helpers_and_self(self):
+        exe = r'C:\Program Files\Google\Chrome\Application\chrome.exe'
+        procs = [
+            _FakeProc(pid=100, name='chrome.exe', exe=exe,
+                      cmdline=[exe, '--type=renderer']),
+            _FakeProc(pid=101, name='chrome.exe', exe=exe, cmdline=[exe]),
+            _FakeProc(pid=os.getpid(), name='chrome.exe', exe=exe,
+                      cmdline=[exe]),
+            _FakeProc(pid=102, name='notepad.exe', exe=r'C:\Windows\notepad.exe',
+                      cmdline=['notepad.exe']),
+        ]
+        with mock.patch.object(server.psutil, 'process_iter',
+                               return_value=procs):
+            pids = server.find_running_app_pids('chrome.exe', exe)
+        self.assertEqual(pids, [101])
+
+    def test_process_name_variants_cover_store_alias(self):
+        names = server._app_process_name_variants(
+            'wt.exe', r'C:\Users\me\AppData\Local\Microsoft\WindowsApps\wt.exe')
+        self.assertIn('windowsterminal.exe', names)
+
+
 class InstalledAppsTest(unittest.TestCase):
     def test_guess_exe_from_icon(self):
         self.assertEqual(
