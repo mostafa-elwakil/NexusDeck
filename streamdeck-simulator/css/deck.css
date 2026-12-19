@@ -235,6 +235,22 @@ body.theme-light .deck-logo {
     transition: transform 0.1s ease;
 }
 
+/* Merged/spanning buttons fill their whole grid area (2+ cells). */
+.deck-button.spanning {
+    width: auto;
+    height: auto;
+    min-width: 0;
+    min-height: 0;
+}
+
+.deck-button.covered {
+    display: none !important;
+}
+
+.deck-button.spanning .button-icon {
+    font-size: 34px;
+}
+
 .deck-button:active {
     transform: scale(0.98);
 }

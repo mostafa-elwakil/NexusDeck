@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>NexusDeck — Turn a $10 ESP32 screen into your own Stream Deck</title>
-    <meta name="description" content="NexusDeck turns an ESP32 Cheap Yellow Display (ESP32-2432S028R) into an 8x4 macro deck with live widgets and a WS2812B LED matrix — over Wi-Fi or Bluetooth LE, offline, free and open source.">
+    <meta name="description" content="NexusDeck turns an ESP32 Cheap Yellow Display (ESP32-2432S028R) into an 4×3 macro deck with live widgets and a WS2812B LED matrix — over Wi-Fi or Bluetooth LE, offline, free and open source.">
     <meta name="author" content="Mostafa Elwakil">
     <meta name="publisher" content="Mostafa Elwakil">
     <link rel="stylesheet" href="assets/style.css">
@@ -83,7 +83,12 @@
                     <article class="feature-card reveal">
                         <span class="icon" aria-hidden="true">🎨</span>
                         <h3>Custom buttons in the web Studio</h3>
-                        <p>Drag-and-drop editor arrow running in your browser. Set icons, colors, labels and actions for all 32 keys.</p>
+                        <p>Design icons, colors, labels and actions for the 4×3 grid — and merge adjacent cells into larger 2×1, 2×2 or taller buttons when one key needs more room.</p>
+                    </article>
+                    <article class="feature-card reveal">
+                        <span class="icon" aria-hidden="true">🔊</span>
+                        <h3>PC audio control</h3>
+                        <p>Master volume, mute and output-device switching in Studio → System → Audio, plus dedicated deck buttons and macro steps. Works with Windows Core Audio and Linux PulseAudio/PipeWire/ALSA.</p>
                     </article>
                     <article class="feature-card reveal">
                         <span class="icon" aria-hidden="true">⏰</span>
@@ -149,7 +154,7 @@
                     </article>
                     <article class="step reveal">
                         <h3>Open https://nexusdeck/ and drag buttons</h3>
-                        <p>Design your deck in the web Studio: drag buttons onto the 8×4 grid, pick actions, save — it's on the device instantly.</p>
+                        <p>Design your deck in the web Studio: place buttons on the 4×3 grid, pick actions (or merge cells into larger buttons), save — it's on the device instantly.</p>
                     </article>
                 </div>
             </div>
@@ -197,6 +202,7 @@
                             <li>✓ Live widgets: clock, prayer times, Pomodoro, timer</li>
                             <li>✓ PC actions, OBS control, Spotify &amp; Calendar</li>
                             <li>✓ Wi-Fi or Bluetooth LE (NaxusKey) transport</li>
+                            <li>✓ Merged buttons &amp; PC audio control</li>
                             <li>✓ WS2812B LED matrix presets</li>
                             <li>✓ Windows + Linux companion server</li>
                             <li>✓ Community support on GitHub</li>

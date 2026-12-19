@@ -3,6 +3,10 @@
  * Handles button rendering, states, interactions, and visual effects
  */
 
+const DeckGridSpansLib = (typeof GridSpans !== 'undefined')
+    ? GridSpans
+    : (typeof require === 'function' ? require('./grid-spans.js') : null);
+
 class StreamDeckCore {
     constructor(containerId, config = {}) {
         this.container = document.getElementById(containerId);
@@ -113,11 +117,14 @@ class StreamDeckCore {
             row,
             col,
             state: 'idle',
+            covered: false,
             config: {
                 label: '',
                 icon: '',
                 color: '#1a1a2e',
-                action: null
+                action: null,
+                colSpan: 1,
+                rowSpan: 1
             }
         };
 
@@ -172,6 +179,7 @@ class StreamDeckCore {
     }
 
     onButtonPress(button) {
+        if (button.covered) return;
         if (button.state === 'disabled' || button.state === 'running') {
             return;
         }
@@ -184,6 +192,7 @@ class StreamDeckCore {
     }
 
     onButtonRelease(button) {
+        if (button.covered) return;
         if (button.state === 'disabled' || button.state === 'running') {
             return;
         }
@@ -234,6 +243,80 @@ class StreamDeckCore {
         if (config.action !== undefined) {
             button.config.action = config.action;
         }
+
+        if (config.colSpan !== undefined || config.rowSpan !== undefined) {
+            button.config.colSpan = Math.max(1, parseInt(config.colSpan ?? button.config.colSpan ?? 1, 10) || 1);
+            button.config.rowSpan = Math.max(1, parseInt(config.rowSpan ?? button.config.rowSpan ?? 1, 10) || 1);
+            this.refreshLayout();
+        }
+    }
+
+    /**
+     * Apply CSS grid placement and hide cells covered by merged buttons.
+     * Uses the shared GridSpans layout so spans always stay inside the grid
+     * and never overlap.
+     */
+    refreshLayout() {
+        if (!DeckGridSpansLib) return;
+        const configs = this.buttons.map((btn) => btn.config || {});
+        const layout = DeckGridSpansLib.spanLayout(configs, this.config.rows, this.config.cols);
+        this.buttons.forEach((btn, index) => {
+            const info = layout[index];
+            if (!info) return;
+            if (info.covered) {
+                btn.covered = true;
+                btn.element.classList.add('covered');
+                btn.element.classList.remove('spanning');
+                btn.element.style.display = 'none';
+                btn.element.style.gridColumn = '';
+                btn.element.style.gridRow = '';
+                btn.element.dataset.colspan = '1';
+                btn.element.dataset.rowspan = '1';
+                return;
+            }
+            btn.covered = false;
+            btn.config.colSpan = info.colSpan;
+            btn.config.rowSpan = info.rowSpan;
+            btn.element.classList.remove('covered');
+            btn.element.classList.toggle('spanning', info.colSpan > 1 || info.rowSpan > 1);
+            btn.element.style.display = '';
+            // Explicit placement keeps cells aligned even with hidden cells.
+            btn.element.style.gridColumn = `${btn.col + 1} / span ${info.colSpan}`;
+            btn.element.style.gridRow = `${btn.row + 1} / span ${info.rowSpan}`;
+            btn.element.dataset.colspan = String(info.colSpan);
+            btn.element.dataset.rowspan = String(info.rowSpan);
+        });
+    }
+
+    /**
+     * Resize/merge the button at index. Covered cells are cleared; returns
+     * the plan result (colSpan, rowSpan, clearedIndices, ...) so callers can
+     * unregister live widgets on cleared buttons.
+     */
+    setButtonSize(index, colSpan, rowSpan) {
+        if (!DeckGridSpansLib) return null;
+        const button = this.buttons[index];
+        if (!button) return null;
+        const configs = this.buttons.map((btn) => ({ ...btn.config }));
+        const plan = DeckGridSpansLib.planMerge(
+            configs, this.config.rows, this.config.cols, index, colSpan, rowSpan
+        );
+        plan.buttons.forEach((cfg, i) => {
+            const target = this.buttons[i];
+            if (!target) return;
+            // Reset all editable fields explicitly (including cleared cells),
+            // then apply spans in one layout pass below.
+            this.updateButton(i, {
+                label: cfg.label || '',
+                icon: cfg.icon || '',
+                color: cfg.color || '#1a1a2e',
+                action: cfg.action ?? null
+            });
+            target.config.colSpan = cfg.colSpan || 1;
+            target.config.rowSpan = cfg.rowSpan || 1;
+        });
+        this.refreshLayout();
+        return plan;
     }
 
     playHapticFeedback(type) {
@@ -295,7 +378,7 @@ class StreamDeckCore {
             this.render();
         }
 
-        // Load button configurations
+        // Load button configurations (spans included when present)
         if (profile.buttons) {
             profile.buttons.forEach((btnConfig, index) => {
                 if (index < this.buttons.length) {
@@ -303,6 +386,7 @@ class StreamDeckCore {
                 }
             });
         }
+        this.refreshLayout();
 
         this.dispatchEvent('profileLoaded', { profile });
     }
@@ -314,12 +398,17 @@ class StreamDeckCore {
             size: this.config.size,
             rows: this.config.rows,
             cols: this.config.cols,
-            buttons: this.buttons.map(btn => ({
-                label: btn.config.label,
-                icon: btn.config.icon,
-                color: btn.config.color,
-                action: btn.config.action
-            }))
+            buttons: this.buttons.map(btn => {
+                const exported = {
+                    label: btn.config.label,
+                    icon: btn.config.icon,
+                    color: btn.config.color,
+                    action: btn.config.action
+                };
+                if ((btn.config.colSpan || 1) > 1) exported.colSpan = btn.config.colSpan;
+                if ((btn.config.rowSpan || 1) > 1) exported.rowSpan = btn.config.rowSpan;
+                return exported;
+            })
         };
 
         return profile;
@@ -332,6 +421,8 @@ class StreamDeckCore {
         // Reload current profile if exists
         if (this.currentProfile) {
             this.loadProfile(this.currentProfile);
+        } else {
+            this.refreshLayout();
         }
     }
 
@@ -355,9 +446,12 @@ class StreamDeckCore {
                 label: '',
                 icon: '',
                 color: '#1a1a2e',
-                action: null
+                action: null,
+                colSpan: 1,
+                rowSpan: 1
             });
         });
+        this.refreshLayout();
     }
 
     /**

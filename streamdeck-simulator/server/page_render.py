@@ -6,6 +6,8 @@ mirror esp32-firmware/src/main.cpp exactly (do not drift!).
 """
 import io
 
+import grid_spans
+
 try:
     from PIL import Image, ImageDraw, ImageFont
 except ImportError:  # pragma: no cover
@@ -83,8 +85,14 @@ def render_profile_page(profile, quality=75):
     """Render a profile dict to JPEG bytes (320x240)."""
     if Image is None:
         raise RuntimeError('Pillow is not installed')
-    profile = profile or {}
+    source = profile if isinstance(profile, dict) else {}
+    # The ESP32 grid is fixed at 4x3; render spans on that same geometry even
+    # if a profile carries stale size fields.
+    profile = grid_spans.normalize_profile_spans({
+        **source, 'rows': GRID_ROWS, 'cols': GRID_COLS,
+    })
     buttons = profile.get('buttons') or []
+    layout = grid_spans.span_layout(buttons, GRID_ROWS, GRID_COLS)
     image = Image.new('RGB', (SCREEN_W, SCREEN_H),
                       _parse_color(profile.get('backgroundColor')))
     draw = ImageDraw.Draw(image)
@@ -98,12 +106,19 @@ def render_profile_page(profile, quality=75):
               fill=(0, 255, 255))
 
     for index in range(GRID_COLS * GRID_ROWS):
+        info = layout[index] if index < len(layout) else None
+        if info and info.get('covered'):
+            continue
         col, row = index % GRID_COLS, index // GRID_COLS
+        col_span = info['colSpan'] if info else 1
+        row_span = info['rowSpan'] if info else 1
+        btn_w = BUTTON_W * col_span + PADDING * (col_span - 1)
+        btn_h = BUTTON_H * row_span + PADDING * (row_span - 1)
         x = PADDING + col * (BUTTON_W + PADDING)
         y = STATUS_H + PADDING + row * (BUTTON_H + PADDING)
         btn = buttons[index] if index < len(buttons) else {}
         color = _parse_color((btn or {}).get('color'), (26, 26, 46))
-        draw.rounded_rectangle([x, y, x + BUTTON_W, y + BUTTON_H],
+        draw.rounded_rectangle([x, y, x + btn_w, y + btn_h],
                                radius=6, fill=color, outline=(255, 255, 255))
         action = ((btn or {}).get('action') or {})
         icon = ((btn or {}).get('icon') or '').strip()
@@ -112,10 +127,10 @@ def render_profile_page(profile, quality=75):
             label = action.get('name', '')
         icon_text = ICON_TEXT.get(icon, icon[:8])
         if icon_text:
-            _center_text(draw, x + BUTTON_W / 2, y + 6, icon_text,
+            _center_text(draw, x + btn_w / 2, y + 6, icon_text,
                          font_big, (255, 255, 255))
         if label:
-            _center_text(draw, x + BUTTON_W / 2, y + BUTTON_H - 30, label,
+            _center_text(draw, x + btn_w / 2, y + btn_h - 30, label,
                          font_small, (255, 255, 255))
 
     buffer = io.BytesIO()

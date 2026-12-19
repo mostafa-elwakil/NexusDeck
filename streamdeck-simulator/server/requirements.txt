@@ -9,3 +9,5 @@ arabic-reshaper>=3.0.0  # Arabic labels on rendered pages
 python-bidi>=0.5.0  # RTL text on rendered pages
 cryptography>=42.0.0  # self-signed TLS cert for https://nexusdeck
 bleak>=0.22.0  # Bluetooth LE transport (deck control without WiFi)
+pycaw>=20240210; sys_platform == "win32"  # Windows Core Audio volume/output control
+comtypes>=1.4.0; sys_platform == "win32"  # COM bindings used by pycaw

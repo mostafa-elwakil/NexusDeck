@@ -5,6 +5,7 @@ A network-connected macro control deck built around the ESP32-2432S028 CYD displ
 ## Features
 
 - **12-button ESP32 touch interface** — fixed 4×3 grid in landscape mode, matching the web simulator exactly
+- **Merged / spanning buttons** — widen or heighten any button to span 2+ adjacent grid cells (e.g. 2×1, 2×2) in Studio; merged cards draw larger on the ESP32 and web deck, covered cells are cleared after confirmation, and **Split 1×1** restores them
 - **No hardcoded Wi-Fi or server IP** — first boot (or a 2.5s hold on the status bar) opens a `NexusDeck-Setup` Wi-Fi captive portal where you enter Wi-Fi credentials, the server URL, and the background color
 - **~1 second profile synchronization** — the ESP32 polls the server every second; changing a profile on either side syncs to the other automatically
 - **Real drawn icons** — button icons render as vector shapes on the ESP32 screen (play, clock, camera, envelope, gear, tomato, …), with text fallback for unknown icons
@@ -14,6 +15,7 @@ A network-connected macro control deck built around the ESP32-2432S028 CYD displ
 - **Profile switching from the ESP32** — a `Switch Profile` button cycles through all profiles (or jumps to a named one) and both screens update instantly
 - **Background color control** — per-profile background synced from the web, overridable from the ESP32 setup portal color picker
 - **Windows actions** — open URLs (in the system default browser or a browser you choose per button) and apps/commands, keyboard shortcuts (Ctrl/Alt/Shift/Win combos, function/media keys), **multi-step macros with pauses** (built in the Studio step editor, executed server-side so ESP32 buttons can run them), **Home Assistant device control** (lights, switches, scripts, scenes… via REST API), OBS Studio control (WebSocket), Docker, ping/HTTP checks, custom scripts. If an app is already running, its window is restored and brought to the front instead of launching a second copy
+- **PC audio control (Windows + Linux)** — master volume slider, mute toggle and output-device selector in **Studio → ⚙ System → Audio**, plus deck actions **Audio Volume** (up/down/set/mute/unmute/toggle) and **Audio Output Device** (next/previous/set) usable from buttons, macros, browser simulator and the ESP32. Windows uses Core Audio (`pycaw`/`comtypes`); Linux uses `pactl` (PulseAudio/PipeWire), `wpctl` (PipeWire) or `amixer` (ALSA fallback for volume/mute)
 - **Wi-Fi or Bluetooth LE transport** — the deck reaches the companion over your LAN (Wi-Fi) or directly over Bluetooth LE as **`NaxusKey`** (no pairing needed). Bluetooth can run as the primary link with a warm Wi-Fi backup, or as **Bluetooth only (Wi-Fi off)** which turns the ESP32's Wi-Fi radio off completely
 - **Browser simulator + Studio editor** — design buttons, live widgets, and profiles; every Apply syncs to the server and the ESP32
 - **Built-in update check** — the companion itself checks GitHub Releases on startup and every 6 hours; when a newer version exists, the toolbar shows an **Update** button and **⚙ System → Updates** offers **Check now** plus a download link
@@ -33,6 +35,7 @@ esp32-micropython/    MicroPython alternative implementation
 
 - ESP32-2432S028 / CYD board
 - Windows PC on the same network as the ESP32 for Wi-Fi (**2.4 GHz** — ESP32 does not support 5 GHz), or nearby for Bluetooth LE (no network required)
+- Linux audio control needs one of `pactl` (`pulseaudio-utils`), `wpctl` (`wireplumber`) or `amixer` (`alsa-utils`) installed; output-device switching requires `pactl` or `wpctl`
 - Python 3.8 or newer
 - PlatformIO (for firmware builds)
 - USB cable and an available serial port
@@ -265,7 +268,10 @@ Base URL: `http://<pc-ip>:8765`
 | `/api/system-stats` | GET | CPU/RAM stats for widgets |
 | `/api/get-profile` | GET | Active profile (ESP32 polls this; sends `X-Server-IP`) |
 | `/api/set-profile` | POST | Replace the active profile |
-| `/api/execute-action` | POST | Execute an action (`open_app`, `run_command`, `obs_control`, `switch_profile`, …) |
+| `/api/execute-action` | POST | Execute an action (`open_app`, `run_command`, `obs_control`, `audio_volume`, `audio_output`, `switch_profile`, …) |
+| `/api/audio/status` | GET | Current master volume, mute state, active output device and available output devices |
+| `/api/audio/volume` | POST | Set master volume: `{"level": 0-100}`, `{"delta": ±N}`, `{"muted": true/false}` or `{"toggle_mute": true}` |
+| `/api/audio/output` | POST | Switch output device: `{"device_id": "…"}` (optionally `device_name`), or `{"operation": "next" \| "previous"}` |
 | `/api/device-status` | GET | Companion + ESP32 sync status for the web UI |
 | `/api/settings` | GET/POST | Server/device settings database |
 | `/api/set-background` | POST | Update active profile background color (`#rrggbb`) |
@@ -347,6 +353,22 @@ phone/PC — the API drives your devices, sound comes from them):
 
 Tokens stay on this PC only. **Forget** disconnects anytime.
 
+## Audio Control (Volume + Output Device)
+
+### Studio → ⚙ System → Audio
+Open the **System** panel in the web toolbar to see and control the companion PC's audio:
+- **Volume** slider (0–100%) and **Mute / Unmute** button.
+- **Output** selector listing active playback devices; switching takes effect immediately.
+- **🔄** refreshes devices (for example after plugging in headphones or installing a Linux audio backend).
+
+### Deck buttons and macros
+In Studio, choose action type **Audio Volume** (`volume_up`, `volume_down` with a step size, `set` with a level, `toggle_mute`, `mute`, `unmute`) or **Audio Output Device** (`next`, `previous`, `set` to a specific device). Both work from ESP32 buttons, the browser simulator, **Test Action**, and as steps inside **Macros**.
+
+### Platform backends
+- **Windows**: Core Audio via `pycaw` + `comtypes` (installed automatically by `requirements.txt` and bundled in the companion `.exe`).
+- **Linux**: first available of `pactl` (PulseAudio/PipeWire), `wpctl` (PipeWire/wireplumber), or `amixer` (ALSA volume/mute only — switching outputs needs `pactl`/`wpctl`). The active backend is shown under the controls.
+- If no backend or output device is available, the API returns a clear unsupported/unavailable error instead of failing silently.
+
 ## Google Calendar Setup
 
 Tap a **Calendar** button on the ESP32 to see upcoming events on its screen (or test in the web simulator). Two ways to connect (in Studio: **⚙ System → Google Calendar**):
@@ -416,11 +438,12 @@ Regression tests guard the persistence fixes (settings must survive restarts):
 ```powershell
 python -m unittest discover -s tests -t . -v   # server (isolated temp state dir, never touches yours)
 node --test tests/profiles.test.js        # web: boot pulls server truth, never pushes stale cache
+node --test tests/grid-spans.test.js      # web: span normalization / merge planning
 ```
 
 ## Notes
 
 - For Wi-Fi, the ESP32 and computer must be on the same 2.4 GHz network; Bluetooth LE needs no network or pairing — just proximity to the companion computer.
-- The grid is locked to 4×3 on both web and ESP32 — it cannot be resized.
+- The grid is locked to 4×3 on both web and ESP32 — it cannot be resized, but individual buttons can span/merge adjacent cells (`colSpan`/`rowSpan`). Covered cells are stored empty so older profiles and firmware remain compatible.
 - Keep `esp32-firmware/include/config.h` private (it is ignored by Git).
 - The companion server executes configured computer actions, so run it only on a trusted network.

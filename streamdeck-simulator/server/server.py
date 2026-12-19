@@ -23,6 +23,9 @@ import threading
 import socket  # إضافة المكتبة هنا
 import base64
 
+import grid_spans
+import audio_control
+
 app = Flask(__name__)
 # CORS enabled with restrictions for security
 CORS(app, origins=['http://localhost:*', 'http://127.0.0.1:*', '127.0.0.1',
@@ -30,7 +33,7 @@ CORS(app, origins=['http://localhost:*', 'http://127.0.0.1:*', '127.0.0.1',
                    'https://nexusdeck', 'https://nexusdeck:*'])
 
 # Server configuration
-SERVER_VERSION = '2.4.14'
+SERVER_VERSION = '2.4.15'
 PORT = 8765
 HOST = '0.0.0.0'
 
@@ -459,11 +462,12 @@ def _reload_state_file(name):
     elif name == 'profile_state.json':
         if not isinstance(data, dict):
             return False, 'profile is not an object'
-        current_profile = data
+        current_profile = grid_spans.normalize_profile_spans(data)
     elif name == 'profiles_store.json':
         if not isinstance(data, dict):
             return False, 'store is not an object'
-        known_profiles = {key: value for key, value in data.items()
+        known_profiles = {key: grid_spans.normalize_profile_spans(value)
+                          for key, value in data.items()
                           if _valid_stored_profile(value)}
     else:
         return False, 'unknown state file'
@@ -947,7 +951,8 @@ def execute_macro(steps):
 
     Each step: {"type": <action>, ...params, "delay": <ms pause after step>}.
     Supported step types: keyboard_shortcut, open_app, open_url, run_command,
-    copy_text, obs_control, ping, http_check, docker_command, delay.
+    copy_text, obs_control, audio_volume, audio_output, ping, http_check,
+    docker_command, delay.
     """
     if not isinstance(steps, list) or not steps:
         return False, 'Macro has no steps'
@@ -987,6 +992,18 @@ def execute_macro(steps):
                 step.get('dockerAction', ''), step.get('container', ''))
         elif step_type == 'home_assistant':
             ok, msg = execute_home_assistant(step)
+        elif step_type == 'audio_volume':
+            try:
+                msg, _status = audio_control.perform_volume_action(step)
+                ok = True
+            except audio_control.AudioControlError as error:
+                ok, msg = False, str(error)
+        elif step_type == 'audio_output':
+            try:
+                msg, _status = audio_control.perform_output_action(step)
+                ok = True
+            except audio_control.AudioControlError as error:
+                ok, msg = False, str(error)
         elif step_type == 'delay':
             ok, msg = True, 'Waited'
         else:
@@ -2103,6 +2120,85 @@ def page_image():
         return jsonify({'success': False, 'error': 'Render failed'}), 500
 
 
+@app.route('/api/audio/status', methods=['GET'])
+@rate_limit
+@_require_api_token
+def audio_status():
+    """Current PC master volume, mute state and active output devices."""
+    log_request('GET /api/audio/status')
+    status = audio_control.get_status()
+    return jsonify({'success': True, **status})
+
+
+def _audio_error_response(error):
+    status = 503 if isinstance(error, audio_control.AudioUnavailableError) else 400
+    return jsonify({'success': False, 'error': str(error)}), status
+
+
+@app.route('/api/audio/volume', methods=['POST'])
+@rate_limit
+@_require_api_token
+def audio_set_volume():
+    """Set master volume (level 0-100 / delta) or mute state."""
+    log_request('POST /api/audio/volume')
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': 'JSON object body required'}), 400
+    try:
+        if 'level' in data:
+            status = audio_control.set_volume(data.get('level'))
+            message = f'Volume set to {status.get("volume")}%'
+        elif 'delta' in data:
+            status = audio_control.change_volume(data.get('delta'))
+            message = f'Volume {status.get("volume")}%'
+        elif 'muted' in data:
+            raw_muted = data.get('muted')
+            if isinstance(raw_muted, str):
+                muted = raw_muted.strip().lower() in ('1', 'true', 'yes', 'on')
+            else:
+                muted = bool(raw_muted)
+            status = audio_control.set_muted(muted)
+            message = 'Muted' if muted else 'Unmuted'
+        elif data.get('toggle_mute') or data.get('toggleMute'):
+            status = audio_control.toggle_muted()
+            message = 'Muted' if status.get('muted') else 'Unmuted'
+        else:
+            return jsonify({
+                'success': False,
+                'error': 'Provide level, delta, muted or toggle_mute'
+            }), 400
+    except audio_control.AudioControlError as error:
+        return _audio_error_response(error)
+    return jsonify({'success': True, 'message': message, **status})
+
+
+@app.route('/api/audio/output', methods=['POST'])
+@rate_limit
+@_require_api_token
+def audio_set_output():
+    """Switch the default audio output device."""
+    log_request('POST /api/audio/output')
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': 'JSON object body required'}), 400
+    try:
+        if 'device_id' in data:
+            status = audio_control.set_output(
+                data.get('device_id'), data.get('device_name'))
+            message = f'Output: {status.get("output_name") or "switched"}'
+        elif str(data.get('operation') or '').lower() in ('next', 'previous', 'prev'):
+            status = audio_control.cycle_output(data.get('operation'))
+            message = f'Output: {status.get("output_name") or "switched"}'
+        else:
+            return jsonify({
+                'success': False,
+                'error': 'Provide device_id or operation (next/previous)'
+            }), 400
+    except audio_control.AudioControlError as error:
+        return _audio_error_response(error)
+    return jsonify({'success': True, 'message': message, **status})
+
+
 @app.route('/api/installed-apps', methods=['GET'])
 @rate_limit
 @_require_api_token
@@ -2641,7 +2737,7 @@ def _load_persisted_profile():
             with open(PROFILE_STATE_FILE, 'r', encoding='utf-8') as file_handle:
                 data = json.load(file_handle)
                 if isinstance(data, dict) and 'buttons' in data:
-                    return data
+                    return grid_spans.normalize_profile_spans(data)
     except Exception as error:
         log_request('ERROR', f'load persisted profile: {str(error)}')
 
@@ -2737,7 +2833,7 @@ def get_profile():
     # جلب الـ IP الخاص بالجهاز (نفس شبكة الـ ESP32 إن أمكن)
     local_ip = _best_local_ip_for(request.remote_addr)
 
-    response = jsonify(current_profile)
+    response = jsonify(grid_spans.normalize_profile_spans(current_profile))
     # إضافة الـ IP في الـ Header أو إرساله كجزء من البروفايل
     response.headers['X-Server-IP'] = local_ip
     response.headers['X-Profile-Hash'] = _profile_hash()
@@ -3965,6 +4061,7 @@ def set_profile():
             'error': 'Invalid profile data'
         }), 400
 
+    data = grid_spans.normalize_profile_spans(data)
     current_profile = data
     _persist_profile(current_profile)
     # Remember every pushed profile by name so a later switch by name
@@ -3995,7 +4092,9 @@ def set_background():
             'error': 'backgroundColor must be a hex color like #000000'
         }), 400
 
-    current_profile['backgroundColor'] = color
+    normalized = grid_spans.normalize_profile_spans(current_profile)
+    normalized['backgroundColor'] = color
+    current_profile = normalized
     _persist_profile(current_profile)
     if _valid_stored_profile(current_profile):
         known_profiles[current_profile['name']] = current_profile
@@ -4032,7 +4131,8 @@ def _load_profiles_store():
             with open(PROFILES_STORE_FILE, 'r', encoding='utf-8') as handle:
                 data = json.load(handle)
             if isinstance(data, dict):
-                return {name: profile for name, profile in data.items()
+                return {name: grid_spans.normalize_profile_spans(profile)
+                        for name, profile in data.items()
                         if _valid_stored_profile(profile)}
     except Exception:
         pass
@@ -4428,26 +4528,28 @@ def _list_all_profiles():
     for pf in preset_files:
         try:
             with open(os.path.join(presets_dir, pf), 'r', encoding='utf-8') as f:
-                all_profiles.append(json.load(f))
+                all_profiles.append(grid_spans.normalize_profile_spans(json.load(f)))
         except Exception:
             pass
 
     for name, profile in known_profiles.items():
+        normalized = grid_spans.normalize_profile_spans(profile)
         for index, existing in enumerate(all_profiles):
             if existing.get('name') == name:
-                all_profiles[index] = profile
+                all_profiles[index] = normalized
                 break
         else:
-            all_profiles.append(profile)
+            all_profiles.append(normalized)
 
     current_name = current_profile.get('name', '')
     if current_name and _valid_stored_profile(current_profile):
+        normalized_current = grid_spans.normalize_profile_spans(current_profile)
         for index, existing in enumerate(all_profiles):
             if existing.get('name') == current_name:
-                all_profiles[index] = current_profile
+                all_profiles[index] = normalized_current
                 break
         else:
-            all_profiles.insert(0, current_profile)
+            all_profiles.insert(0, normalized_current)
     return all_profiles
 
 
@@ -4599,6 +4701,28 @@ def execute_action():
                 return jsonify({'success': False, 'error': result}), 400
             return jsonify({'success': True, 'message': f'Spotify: {operation}'})
 
+        elif action_type == 'audio_volume':
+            try:
+                message, status = audio_control.perform_volume_action(action_config)
+            except audio_control.AudioControlError as error:
+                return _audio_error_response(error)
+            return jsonify({
+                'success': True,
+                'message': message,
+                'audio': status,
+            })
+
+        elif action_type == 'audio_output':
+            try:
+                message, status = audio_control.perform_output_action(action_config)
+            except audio_control.AudioControlError as error:
+                return _audio_error_response(error)
+            return jsonify({
+                'success': True,
+                'message': message,
+                'audio': status,
+            })
+
         elif action_type == 'calendar':
             events, error = _calendar_events(5)
             if error:
@@ -4649,7 +4773,7 @@ def execute_action():
                 new_profile = all_profiles[next_idx] if all_profiles else current_profile
                 print(f"DEBUG: Cycling to next profile: {new_profile.get('name')}")
             
-            current_profile = new_profile
+            current_profile = grid_spans.normalize_profile_spans(new_profile)
             _persist_profile(current_profile)
             return jsonify({'success': True, 'message': f'Switched to profile: {current_profile.get("name")}'})
 

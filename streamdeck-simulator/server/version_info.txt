@@ -6,8 +6,8 @@
 # (build.py / CI pass an override with -DVERSION=... if needed).
 VSVersionInfo(
     ffi=FixedFileInfo(
-        filevers=(2, 4, 14, 0),
-        prodvers=(2, 4, 14, 0),
+        filevers=(2, 4, 15, 0),
+        prodvers=(2, 4, 15, 0),
         mask=0x3F,
         flags=0x0,
         OS=0x40004,
@@ -29,8 +29,8 @@ VSVersionInfo(
                         StringStruct('OriginalFilename', 'NexusDeckCompanion.exe'),
                         StringStruct('LegalCopyright', 'Copyright (C) 2026 Mostafa Elwakil'),
                         StringStruct('LegalTrademarks', 'NexusDeck'),
-                        StringStruct('FileVersion', '2.4.14'),
-                        StringStruct('ProductVersion', '2.4.14'),
+                        StringStruct('FileVersion', '2.4.15'),
+                        StringStruct('ProductVersion', '2.4.15'),
                         StringStruct('Comments', 'Publisher: Mostafa Elwakil'),
                     ],
                 )

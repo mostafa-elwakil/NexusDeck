@@ -15,6 +15,8 @@ A realistic 3D virtual macro control deck simulator that runs entirely in the br
 - **أزرار LCD واقعية ثلاثية الأبعاد** / Realistic 3D LCD buttons with glassmorphism effects
 - **تأثيرات ميكانيكية تفاعلية** / Physical press animations with haptic feedback
 - **أصوات نقر اختيارية** / Optional click sounds using Web Audio API
+- **أزرار مدمجة/ممتدة على عدة خلايا** / Merged/spanning buttons across 2+ adjacent grid cells (width/height in Studio, **Split 1×1** to restore)
+- **تحكم صوت الكمبيوتر** / PC audio control: master volume slider, mute and output device selector in **⚙ System → Audio**, plus **Audio Volume** / **Audio Output Device** button actions and macro steps (Windows Core Audio or Linux `pactl`/`wpctl`/`amixer`)
 - **دعم أحجام متعددة** / Multiple deck sizes:
   - NexusDeck Mini (3×2 = 6 buttons)
   - CYD NexusDeck (4×3 = 12 buttons)
@@ -36,6 +38,7 @@ A realistic 3D virtual macro control deck simulator that runs entirely in the br
 
 3. **إجراءات متقدمة** / Advanced Actions:
    - ماكرو متعدد الخطوات (Multi-step Macros)
+   - التحكم في صوت الجهاز ومخرجاته (PC Audio Volume + Output Device)
    - التنقل بين الصفحات (Page Navigation)
    - سكربتات مخصصة (Custom Scripts)
 
@@ -182,7 +185,7 @@ The Companion Server provides API endpoints for advanced actions.
 {
   "status": "ok",
   "server": "NexusDeck Companion Server",
-  "version": "2.4.14",
+  "version": "2.4.15",
   "transport": "wifi",
   "bt_only": false,
   "bt": { "connected": false, "phase": "idle" }
@@ -224,7 +227,7 @@ If the app is already running, its window is brought to the front (restored if m
   "success": true,
   "update": {
     "available": true,
-    "current": "2.4.14",
+    "current": "2.4.15",
     "latest": "2.4.15",
     "status": "update-available",
     "name": "NexusDeck v2.4.15",

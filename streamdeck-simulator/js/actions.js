@@ -52,6 +52,8 @@ class ActionsEngine {
             'home_assistant': this.homeAssistant.bind(this),
             'custom_script': this.customScript.bind(this),
             'switch_profile': this.switchProfile.bind(this),
+            'audio_volume': this.audioVolume.bind(this),
+            'audio_output': this.audioOutput.bind(this),
             'calendar': this.showCalendar.bind(this),
             'spotify': this.controlSpotify.bind(this),
             'music': this.showMusic.bind(this),
@@ -504,6 +506,36 @@ class ActionsEngine {
     async showMusic(action, button) {
         this.showNotification('Music Player',
             'MP3 playback happens on the ESP32 (SD card /mp3 folder).');
+    }
+
+    async runAudioAction(actionType, action, button) {
+        if (!this.serverAvailable) {
+            throw new Error('Companion server required for audio control');
+        }
+        const response = await fetch(`${this.serverUrl}/api/execute-action`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                actionType,
+                actionData: JSON.stringify(action || {})
+            })
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+            throw new Error(result.error || 'Audio action failed');
+        }
+        if (result.message) {
+            this.showNotification('Audio', result.message);
+        }
+        return result;
+    }
+
+    async audioVolume(action, button) {
+        return this.runAudioAction('audio_volume', action, button);
+    }
+
+    async audioOutput(action, button) {
+        return this.runAudioAction('audio_output', action, button);
     }
 
     // WS2812 LED matrix: the command runs locally on the ESP32. The web

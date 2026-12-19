@@ -3,6 +3,10 @@
  * Handles profile loading, saving, import/export, and LocalStorage persistence
  */
 
+const ProfileGridSpansLib = (typeof GridSpans !== 'undefined')
+    ? GridSpans
+    : (typeof require === 'function' ? require('./grid-spans.js') : null);
+
 class ProfilesManager {
     constructor(deckCore, actionsEngine, liveKeysManager) {
         this.deck = deckCore;
@@ -36,6 +40,7 @@ class ProfilesManager {
                 this.profiles = defaults;
                 this.saveProfiles();
             }
+            this.profiles.forEach((profile) => this.normalizeProfile(profile));
             this.migrateCpuRamWidgets();
 
             // Load last active profile
@@ -64,6 +69,18 @@ class ProfilesManager {
         } catch (error) {
             console.error('Failed to save profiles:', error);
         }
+    }
+
+    normalizeProfile(profile) {
+        if (!profile || typeof profile !== 'object' || !ProfileGridSpansLib) return profile;
+        const rows = Math.max(1, Math.min(12, parseInt(profile.rows, 10) || this.deck.config.rows || 3));
+        const cols = Math.max(1, Math.min(12, parseInt(profile.cols, 10) || this.deck.config.cols || 4));
+        profile.rows = rows;
+        profile.cols = cols;
+        if (Array.isArray(profile.buttons)) {
+            profile.buttons = ProfileGridSpansLib.normalizeSpans(profile.buttons, rows, cols);
+        }
+        return profile;
     }
 
     migrateCpuRamWidgets() {
@@ -96,6 +113,9 @@ class ProfilesManager {
                     profile.buttons[index] = oldButtons[sourceIndex];
                 }
             }
+            // Shifting buttons moves span anchors; re-normalize so merged
+            // layouts stay valid after the migration.
+            this.normalizeProfile(profile);
 
             changed = true;
         });
@@ -111,6 +131,7 @@ class ProfilesManager {
             if (!response.ok) return;
             const serverProfile = await response.json();
             if (!serverProfile || !serverProfile.name || !Array.isArray(serverProfile.buttons)) return;
+            this.normalizeProfile(serverProfile);
             const local = this.getProfile(serverProfile.name);
             if (local && JSON.stringify(local.buttons) === JSON.stringify(serverProfile.buttons)) {
                 if (this.currentProfile?.name !== local.name) {
@@ -143,6 +164,7 @@ class ProfilesManager {
             return false;
         }
 
+        this.normalizeProfile(profile);
         this.currentProfile = profile;
 
         // Stop all live widgets
@@ -153,23 +175,26 @@ class ProfilesManager {
             this.deck.resize(profile.size);
         }
 
-        // Load buttons
-        if (profile.buttons && Array.isArray(profile.buttons)) {
-            profile.buttons.forEach((btnConfig, index) => {
-                if (index < this.deck.getButtonCount()) {
-                    this.deck.updateButton(index, {
-                        label: btnConfig.label || '',
-                        icon: btnConfig.icon || '',
-                        color: btnConfig.color || '#1a1a2e',
-                        action: btnConfig.action || null
-                    });
-
-                    // Register live widget if specified
-                    if (btnConfig.widget) {
-                        this.liveKeys.registerWidget(index, btnConfig.widget.type, btnConfig.widget.config || {});
-                    }
-                }
+        // Load buttons (clear every cell so stale spans/widgets never linger)
+        const count = this.deck.getButtonCount();
+        for (let index = 0; index < count; index++) {
+            const btnConfig = (profile.buttons && profile.buttons[index]) || {};
+            this.deck.updateButton(index, {
+                label: btnConfig.label || '',
+                icon: btnConfig.icon || '',
+                color: btnConfig.color || '#1a1a2e',
+                action: btnConfig.action || null,
+                colSpan: btnConfig.colSpan || 1,
+                rowSpan: btnConfig.rowSpan || 1
             });
+
+            // Register live widget if specified
+            if (btnConfig.widget && btnConfig.widget.type) {
+                this.liveKeys.registerWidget(index, btnConfig.widget.type, btnConfig.widget.config || {});
+            }
+        }
+        if (typeof this.deck.refreshLayout === 'function') {
+            this.deck.refreshLayout();
         }
 
         // Save as current profile
@@ -225,6 +250,7 @@ class ProfilesManager {
                 this.currentProfile.buttons[buttonIndex].widget = config ? { type, config } : { type };
             }
         });
+        this.normalizeProfile(this.currentProfile);
 
         // Update in profiles list
         const index = this.profiles.findIndex(p => p.name === this.currentProfile.name);
@@ -372,6 +398,7 @@ class ProfilesManager {
                 counter++;
             }
             profile.name = finalName;
+            this.normalizeProfile(profile);
 
             this.profiles.push(profile);
             this.saveProfiles();

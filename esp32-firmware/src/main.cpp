@@ -425,6 +425,8 @@ struct Button {
     String actionData;
     bool hasWidget;
     String widgetType;
+    uint8_t colSpan;        // merged grid width (1..GRID_COLS)
+    uint8_t rowSpan;        // merged grid height (1..GRID_ROWS)
     uint8_t state; // 0=idle, 1=pressed, 2=running, 3=success, 4=error
     bool timerRunning;
     int timerRemaining;
@@ -443,6 +445,9 @@ struct Button {
 };
 
 Button buttons[BUTTON_COUNT];
+// Maps each grid cell to its owning button anchor (cellToAnchor[i] == i for
+// visible buttons; covered cells point at the spanning anchor).
+int8_t cellToAnchor[BUTTON_COUNT];
 
 struct ButtonResetSchedule {
     uint8_t index;
@@ -650,6 +655,7 @@ int8_t getTouchedButton(uint16_t x, uint16_t y);
 void executeButtonAction(uint8_t index);
 void syncProfile(bool forceProfile = false);
 void applyProfilePayload(const String& payload);
+void clearButtonSlot(uint8_t index);
 void updateWidgets();
 void setButtonState(uint8_t index, uint8_t state);
 uint16_t parseColor(String colorHex);
@@ -801,6 +807,9 @@ void setup() {
         buttons[i].actionData = "";
         buttons[i].hasWidget = false;
         buttons[i].widgetType = "";
+        buttons[i].colSpan = 1;
+        buttons[i].rowSpan = 1;
+        cellToAnchor[i] = (int8_t)i;
         buttons[i].pomoTask = "";
         buttons[i].state = 0;
         buttons[i].timerRunning = false;
@@ -825,6 +834,8 @@ void setup() {
     homePomo.label = "25:00";
     homePomo.icon = "PLAY";
     homePomo.color = TFT_DARK_BG;
+    homePomo.colSpan = 1;
+    homePomo.rowSpan = 1;
     homePomo.actionType = "";
     homePomo.actionData = "{}";
     homePomo.hasWidget = true;
@@ -1764,11 +1775,20 @@ void setupWiFi() {
 // ===== Draw Single Button =====
 void drawButton(uint8_t index) {
     if (index >= BUTTON_COUNT) return;
+    if (cellToAnchor[index] != index) return; // covered by a merged button
 
-    // Calculate button position
+    // Calculate button position and merged card size
     uint8_t col = index % GRID_COLS;
     uint8_t row = index / GRID_COLS;
+    uint8_t colSpan = buttons[index].colSpan ? buttons[index].colSpan : 1;
+    uint8_t rowSpan = buttons[index].rowSpan ? buttons[index].rowSpan : 1;
+    if (col + colSpan > GRID_COLS) colSpan = (uint8_t)(GRID_COLS - col);
+    if (row + rowSpan > GRID_ROWS) rowSpan = (uint8_t)(GRID_ROWS - row);
+    if (colSpan < 1) colSpan = 1;
+    if (rowSpan < 1) rowSpan = 1;
 
+    int16_t btnW = BUTTON_WIDTH * colSpan + BUTTON_PADDING * (colSpan - 1);
+    int16_t btnH = BUTTON_HEIGHT * rowSpan + BUTTON_PADDING * (rowSpan - 1);
     int16_t x = BUTTON_PADDING + col * (BUTTON_WIDTH + BUTTON_PADDING);
     int16_t y = GRID_Y_OFFSET + BUTTON_PADDING + row * (BUTTON_HEIGHT + BUTTON_PADDING);
 
@@ -1796,26 +1816,40 @@ void drawButton(uint8_t index) {
         accent = TFT_RED;
     }
 
-    // One reusable sprite for every button redraw: creating/freeing a 10KB
-    // sprite 12x per grid repaint was the main cost of returning from a page.
+    // One reusable sprite for every 1x1 button redraw: creating/freeing a
+    // 10KB sprite 12x per grid repaint was the main cost of returning from a
+    // page. Merged buttons can be much larger, so they draw directly on the
+    // TFT instead of allocating an oversized sprite (memory-safe on ESP32).
     static TFT_eSprite btnSprite(&tft);
     static bool btnSpriteReady = false;
     if (!btnSpriteReady) {
         btnSprite.setColorDepth(16);
         btnSpriteReady = btnSprite.createSprite(BUTTON_WIDTH, BUTTON_HEIGHT) != nullptr;
     }
-    if (!btnSpriteReady) {
-        // Low-memory fallback: draw straight on the TFT (slight flicker).
-        tft.fillRoundRect(x, y, BUTTON_WIDTH, BUTTON_HEIGHT, 8, cardBg);
-        tft.drawRoundRect(x, y, BUTTON_WIDTH, BUTTON_HEIGHT, 8, borderCol);
+    if (!btnSpriteReady || colSpan > 1 || rowSpan > 1) {
+        // Direct-draw path: spans + low-memory fallback (slight flicker).
+        tft.fillRoundRect(x, y, btnW, btnH, 8, cardBg);
+        tft.drawRoundRect(x, y, btnW, btnH, 8, borderCol);
         if (!filled) {
-            tft.fillRoundRect(x + 8, y + BUTTON_HEIGHT - 9, BUTTON_WIDTH - 16, 5, 2, accent);
+            tft.fillRoundRect(x + 8, y + btnH - 9, btnW - 16, 5, 2, accent);
+        }
+        uint16_t iconColor = filled ? TFT_WHITE : accent;
+        bool hasIcon = btn.icon.length() > 0;
+        if (hasIcon) {
+            tft.setTextColor(iconColor, cardBg);
+            tft.setTextDatum(MC_DATUM);
+            int iconY = (btn.label.length() > 0) ? (y + (btnH * 2) / 5) : (y + btnH / 2);
+            int maxIcon = (btnW > BUTTON_WIDTH) ? 12 : 8;
+            tft.drawString(truncateText(displayIcon(btn.icon), maxIcon),
+                           x + btnW / 2, iconY, 2);
         }
         if (btn.label.length() > 0) {
             tft.setTextColor(TFT_WHITE, cardBg);
             tft.setTextDatum(MC_DATUM);
-            int fallbackY = (btn.icon.length() > 0) ? ((BUTTON_HEIGHT * 2) / 3) : (BUTTON_HEIGHT / 2);
-            tft.drawString(truncateText(btn.label, 10), x + BUTTON_WIDTH / 2, y + fallbackY, 2);
+            int labelY = hasIcon ? (y + (btnH * 2) / 3) : (y + btnH / 2);
+            int maxLabel = (btnW > BUTTON_WIDTH) ? 16 : 10;
+            tft.drawString(truncateText(btn.label, maxLabel),
+                           x + btnW / 2, labelY, 2);
         }
         return;
     }
@@ -1855,7 +1889,7 @@ void drawButton(uint8_t index) {
 void drawAllButtons() {
     drawDeckBackground();
     for (uint8_t i = 0; i < BUTTON_COUNT; i++) {
-        drawButton(i);
+        if (cellToAnchor[i] == i) drawButton(i);
     }
 }
 
@@ -2377,14 +2411,23 @@ int8_t getTouchedButton(uint16_t x, uint16_t y) {
     // scatter of the SAME press; 6px made edge presses miss entirely).
     const int16_t M = 4;
     for (uint8_t i = 0; i < BUTTON_COUNT; i++) {
+        if (cellToAnchor[i] != i) continue; // covered cell -> anchor owns it
         uint8_t col = i % GRID_COLS;
         uint8_t row = i / GRID_COLS;
+        uint8_t colSpan = buttons[i].colSpan ? buttons[i].colSpan : 1;
+        uint8_t rowSpan = buttons[i].rowSpan ? buttons[i].rowSpan : 1;
+        if (col + colSpan > GRID_COLS) colSpan = (uint8_t)(GRID_COLS - col);
+        if (row + rowSpan > GRID_ROWS) rowSpan = (uint8_t)(GRID_ROWS - row);
+        if (colSpan < 1) colSpan = 1;
+        if (rowSpan < 1) rowSpan = 1;
 
+        int16_t btnW = BUTTON_WIDTH * colSpan + BUTTON_PADDING * (colSpan - 1);
+        int16_t btnH = BUTTON_HEIGHT * rowSpan + BUTTON_PADDING * (rowSpan - 1);
         int16_t btnX = BUTTON_PADDING + col * (BUTTON_WIDTH + BUTTON_PADDING);
         int16_t btnY = GRID_Y_OFFSET + BUTTON_PADDING + row * (BUTTON_HEIGHT + BUTTON_PADDING);
 
-        if (x >= btnX + M && x <= btnX + BUTTON_WIDTH - 1 - M &&
-            y >= btnY + M && y <= btnY + BUTTON_HEIGHT - 1 - M) {
+        if (x >= btnX + M && x <= btnX + btnW - 1 - M &&
+            y >= btnY + M && y <= btnY + btnH - 1 - M) {
             return i;
         }
     }
@@ -2577,6 +2620,28 @@ void executeButtonAction(uint8_t index) {
 }
 
 // ===== Sync Profile from Server =====
+// Clear one grid slot completely (used for empty/covered cells).
+void clearButtonSlot(uint8_t index) {
+    if (index >= BUTTON_COUNT) return;
+    buttons[index].label = "";
+    buttons[index].icon = "";
+    buttons[index].color = TFT_DARK_BG;
+    buttons[index].actionType = "";
+    buttons[index].actionData = "{}";
+    buttons[index].hasWidget = false;
+    buttons[index].widgetType = "";
+    buttons[index].colSpan = 1;
+    buttons[index].rowSpan = 1;
+    buttons[index].state = 0;
+    buttons[index].timerRunning = false;
+    buttons[index].timerRemaining = 0;
+    buttons[index].timerDuration = 300;
+    buttons[index].pomoPhase = 0;
+    buttons[index].pomoDone = 0;
+    buttons[index].pomoTask = "";
+    buttons[index].pomoAlert = false;
+}
+
 // ===== Apply Profile Payload (shared by WiFi sync + SD load) =====
 void applyProfilePayload(const String& payload) {
     DynamicJsonDocument doc(12288);
@@ -2605,19 +2670,8 @@ void applyProfilePayload(const String& payload) {
 
         for (uint8_t i = 0; i < BUTTON_COUNT; i++) {
             if (i >= buttonsArray.size()) {
+                clearButtonSlot(i);
                 buttons[i].label = String(i + 1);
-                buttons[i].icon = "";
-                buttons[i].color = TFT_DARK_BG;
-                buttons[i].actionType = "";
-                buttons[i].actionData = "{}";
-                buttons[i].hasWidget = false;
-                buttons[i].widgetType = "";
-                buttons[i].timerRunning = false;
-                buttons[i].timerRemaining = 0;
-                buttons[i].pomoPhase = 0;
-                buttons[i].pomoDone = 0;
-                buttons[i].pomoTask = "";
-                buttons[i].pomoAlert = false;
                 continue;
             }
 
@@ -2626,6 +2680,14 @@ void applyProfilePayload(const String& payload) {
             buttons[i].label = btnObj["label"] | "";
             buttons[i].icon = btnObj["icon"] | "";
             buttons[i].color = parseColor(btnObj["color"] | "#1a1a2e");
+            int reqColSpan = btnObj["colSpan"] | 1;
+            int reqRowSpan = btnObj["rowSpan"] | 1;
+            if (reqColSpan < 1) reqColSpan = 1;
+            if (reqColSpan > GRID_COLS) reqColSpan = GRID_COLS;
+            if (reqRowSpan < 1) reqRowSpan = 1;
+            if (reqRowSpan > GRID_ROWS) reqRowSpan = GRID_ROWS;
+            buttons[i].colSpan = (uint8_t)reqColSpan;
+            buttons[i].rowSpan = (uint8_t)reqRowSpan;
             buttons[i].hasWidget = false;
             buttons[i].widgetType = "";
             buttons[i].pomoTask = "";
@@ -2701,7 +2763,52 @@ void applyProfilePayload(const String& payload) {
 
             profileSignature += buttons[i].label + "|" + buttons[i].icon + "|" +
                 buttons[i].actionType + "|" + buttons[i].actionData + "|" +
-                String(buttons[i].color) + "|" + buttons[i].widgetType + ";";
+                String(buttons[i].color) + "|" + buttons[i].widgetType + "|" +
+                String(buttons[i].colSpan) + "x" + String(buttons[i].rowSpan) + ";";
+        }
+
+        // Resolve merged spans on the fixed grid: clamp to bounds, shrink
+        // overlaps in row-major order, clear covered cells and remember the
+        // owner anchor for every cell so drawing and touch are always safe
+        // even for a stale or hand-edited profile.
+        int8_t owner[BUTTON_COUNT];
+        for (uint8_t i = 0; i < BUTTON_COUNT; i++) owner[i] = -1;
+        for (uint8_t i = 0; i < BUTTON_COUNT; i++) {
+            if (owner[i] != -1) {
+                cellToAnchor[i] = owner[i];
+                clearButtonSlot(i);
+                continue;
+            }
+            uint8_t row = i / GRID_COLS;
+            uint8_t col = i % GRID_COLS;
+            uint8_t cs = buttons[i].colSpan;
+            uint8_t rs = buttons[i].rowSpan;
+            if (cs < 1) cs = 1;
+            if (rs < 1) rs = 1;
+            if (cs > GRID_COLS - col) cs = (uint8_t)(GRID_COLS - col);
+            if (rs > GRID_ROWS - row) rs = (uint8_t)(GRID_ROWS - row);
+            while (cs > 1 || rs > 1) {
+                bool overlaps = false;
+                for (uint8_t r = row; r < row + rs && !overlaps; r++) {
+                    for (uint8_t c = col; c < col + cs; c++) {
+                        if (owner[r * GRID_COLS + c] != -1) {
+                            overlaps = true;
+                            break;
+                        }
+                    }
+                }
+                if (!overlaps) break;
+                if (cs > 1) cs--;
+                else rs--;
+            }
+            buttons[i].colSpan = cs;
+            buttons[i].rowSpan = rs;
+            for (uint8_t r = row; r < row + rs; r++) {
+                for (uint8_t c = col; c < col + cs; c++) {
+                    owner[r * GRID_COLS + c] = (int8_t)i;
+                    cellToAnchor[r * GRID_COLS + c] = (int8_t)i;
+                }
+            }
         }
 
         static String lastProfileSignature;

@@ -8,6 +8,7 @@ Builds a standalone executable with the web simulator UI bundled inside:
 Output: dist/NexusDeckCompanion(.exe)
 """
 import os
+import sys
 
 # SPECPATH (directory containing this spec file) is provided by PyInstaller.
 SIMULATOR_DIR = os.path.abspath(os.path.join(SPECPATH, '..'))
@@ -44,7 +45,17 @@ a = Analysis(
         'winrt.windows.devices.enumeration',
         'winrt.windows.devices.radios',
         'winrt.windows.storage.streams',
-    ],
+    ] + ([
+        # Windows Core Audio volume/mute/output control (pycaw + comtypes).
+        # Kept conditional so Linux builds don't try to bundle Windows-only
+        # packages.
+        'pycaw',
+        'pycaw.pycaw',
+        'pycaw.constants',
+        'comtypes',
+        'comtypes.client',
+        'comtypes.gen',
+    ] if sys.platform == 'win32' else []),
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

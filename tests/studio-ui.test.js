@@ -83,6 +83,19 @@ describe('suggestLabelIcon', () => {
             { label: 'Music', icon: '🎵' });
     });
 
+    it('labels audio volume and output actions', () => {
+        assert.deepEqual(suggest({ type: 'audio_volume', operation: 'volume_up' }),
+            { label: 'Volume +', icon: '🔊' });
+        assert.deepEqual(suggest({ type: 'audio_volume', operation: 'set', level: 35 }),
+            { label: 'Volume 35%', icon: '🔊' });
+        assert.deepEqual(suggest({ type: 'audio_volume', operation: 'toggle_mute' }),
+            { label: 'Mute Toggle', icon: '🔇' });
+        assert.deepEqual(suggest({ type: 'audio_output', operation: 'next' }),
+            { label: 'Next Output', icon: '🎧' });
+        assert.deepEqual(suggest({ type: 'audio_output', operation: 'set', device_name: 'Headphones' }),
+            { label: 'Audio: Headphones', icon: '🎧' });
+    });
+
     it('falls back safely', () => {
         assert.deepEqual(suggest(null), { label: '', icon: '' });
         assert.deepEqual(suggest({ type: 'macro' }), { label: 'Macro', icon: '⚙️' });

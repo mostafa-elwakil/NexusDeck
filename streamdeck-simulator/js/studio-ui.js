@@ -3,6 +3,10 @@
  * Visual editor for customizing buttons, creating actions, and managing profiles
  */
 
+const StudioGridSpansLib = (typeof GridSpans !== 'undefined')
+    ? GridSpans
+    : (typeof require === 'function' ? require('./grid-spans.js') : null);
+
 class StudioUI {
     constructor(deckCore, actionsEngine, profilesManager, liveKeysManager) {
         this.deck = deckCore;
@@ -17,6 +21,15 @@ class StudioUI {
         this.obsHandlers = { operationChange: null, testClick: null };
         this.latestUpdate = null;
         this.updateInfoLoaded = false;
+        this.audioTimer = null;
+        this.audioSliderDragging = false;
+        this.audioDragTimer = null;
+        this.audioState = null;
+        this.audioDeviceSignature = '';
+        this.audioOutputSaving = false;
+        this.audioActionOutputs = [];
+        this.audioPostSeq = 0;
+        this.audioAppliedSeq = 0;
 
         this.iconPresets = [
             { i: '💻', n: 'pc' },
@@ -351,6 +364,21 @@ class StudioUI {
                     </div>
 
                     <div class="form-group">
+                        <label>Button size (merge grid cells)</label>
+                        <div style="display: flex; gap: 8px; align-items: center;">
+                            <label for="input-col-span" style="flex: none; margin: 0; font-size: 12px;">Width</label>
+                            <select id="input-col-span" class="form-control" style="flex: 1;"></select>
+                            <label for="input-row-span" style="flex: none; margin: 0; font-size: 12px;">Height</label>
+                            <select id="input-row-span" class="form-control" style="flex: 1;"></select>
+                        </div>
+                        <div style="display: flex; gap: 8px; align-items: center; margin-top: 6px;">
+                            <small id="span-hint" style="flex: 1; opacity: 0.75; line-height: 1.35;"></small>
+                            <button type="button" id="btn-split-button" class="btn btn-secondary" style="flex: none; padding: 5px 9px; font-size: 12px;">Split 1×1</button>
+                        </div>
+                        <small style="display: block; margin-top: 4px; opacity: 0.65;">Wider/taller buttons merge adjacent cells into one large key. Merging clears covered cells after confirmation.</small>
+                    </div>
+
+                    <div class="form-group">
                         <label>Action Type</label>
                         <select id="select-action-type" class="form-control">
                             <option value="">No Action</option>
@@ -358,6 +386,8 @@ class StudioUI {
                             <option value="open_app">Open Application</option>
                             <option value="run_command">Run Command</option>
                             <option value="keyboard_shortcut">Keyboard Shortcut</option>
+                            <option value="audio_volume">Audio Volume</option>
+                            <option value="audio_output">Audio Output Device</option>
                             <option value="home_assistant">Home Assistant</option>
                             <option value="obs_control">OBS Control</option>
                             <option value="copy_text">Copy Text</option>
@@ -507,6 +537,24 @@ class StudioUI {
                         <div class="system-hint">Stop the background server process</div>
                     </div>
                     <button id="btn-quit-server" class="btn btn-secondary" type="button" style="flex: none;">Quit</button>
+                </div>
+                <div class="system-row" style="display: block;" id="audio-section">
+                    <div class="system-label">🔊 Audio</div>
+                    <div class="system-hint" id="audio-status-line">Checking audio output…</div>
+                    <div style="display: flex; gap: 8px; align-items: center; margin-top: 8px;">
+                        <span class="system-hint" style="flex: none; min-width: 60px;">Volume</span>
+                        <input type="range" id="audio-volume" min="0" max="100" step="1" value="50" style="flex: 1;" aria-label="Master volume">
+                        <span class="system-hint" id="audio-volume-value" style="flex: none; min-width: 38px; text-align: right;">50%</span>
+                        <button id="btn-audio-mute" class="btn btn-secondary" type="button" style="flex: none; padding: 5px 9px; font-size: 12px;" title="Mute / unmute">🔊 Mute</button>
+                    </div>
+                    <div style="display: flex; gap: 6px; margin-top: 8px; align-items: center;">
+                        <span class="system-hint" style="flex: none; min-width: 60px;">Output</span>
+                        <select id="audio-output-select" class="form-control" style="flex: 1; min-width: 0;" aria-label="Audio output device">
+                            <option value="">Loading audio outputs…</option>
+                        </select>
+                        <button id="btn-audio-refresh" class="btn btn-secondary" type="button" style="flex: none; padding: 5px 9px; font-size: 12px;" title="Refresh audio devices">🔄</button>
+                    </div>
+                    <div class="system-hint" style="margin-top: 6px;" id="audio-backend-line"></div>
                 </div>
                 <div class="system-row" style="display: block;">
                     <div class="system-label">⬆️ Updates</div>
@@ -1078,8 +1126,160 @@ class StudioUI {
         await this.loadTransportState();
         await this.loadDeckSettings();
         await this.loadStateAudit();
+        await this.loadAudioState();
+        this.startAudioPolling();
         if (!this.updateInfoLoaded && this.actions.serverAvailable) {
             await this.checkForUpdates(false);
+        }
+    }
+
+    startAudioPolling() {
+        if (this.audioTimer) return;
+        this.audioTimer = setInterval(() => {
+            if (document.body.classList.contains('system-open') && !this.audioSliderDragging) {
+                this.loadAudioState(false);
+            }
+        }, 1500);
+    }
+
+    stopAudioPolling() {
+        if (this.audioTimer) {
+            clearInterval(this.audioTimer);
+            this.audioTimer = null;
+        }
+        if (this.audioDragTimer) {
+            clearTimeout(this.audioDragTimer);
+            this.audioDragTimer = null;
+        }
+        this.audioSliderDragging = false;
+        this.audioOutputSaving = false;
+    }
+
+    async loadAudioState(announce = false) {
+        if (!this.actions?.serverUrl) return null;
+        try {
+            const response = await fetch(`${this.actions.serverUrl}/api/audio/status`);
+            const status = await response.json();
+            if (!response.ok || !status.success) {
+                throw new Error(status.error || `HTTP ${response.status}`);
+            }
+            this.applyAudioState(status);
+            if (announce) this.showToast('Audio devices refreshed', 1800);
+            return status;
+        } catch (error) {
+            this.applyAudioState({
+                supported: false,
+                error: `Audio unavailable: ${error.message}`
+            });
+            if (announce) this.showToast(`Audio refresh failed: ${error.message}`, 3000);
+            return null;
+        }
+    }
+
+    applyAudioState(status) {
+        this.audioState = status || {};
+        const supported = status?.supported !== false && !status?.error;
+        const statusLine = document.getElementById('audio-status-line');
+        const backendLine = document.getElementById('audio-backend-line');
+        const slider = document.getElementById('audio-volume');
+        const sliderValue = document.getElementById('audio-volume-value');
+        const muteBtn = document.getElementById('btn-audio-mute');
+        const outputSelect = document.getElementById('audio-output-select');
+        const refreshBtn = document.getElementById('btn-audio-refresh');
+
+        if (!status || status.error) {
+            if (statusLine) statusLine.textContent = status?.error || 'Audio control unavailable';
+        } else if (status.supported === false) {
+            if (statusLine) statusLine.textContent = status.error || 'Audio control unavailable on this system';
+        } else {
+            const name = status.output_name || status.output_device || 'Default output';
+            statusLine.textContent = status.muted
+                ? `Output: ${name} — muted`
+                : `Output: ${name}`;
+        }
+        if (backendLine) {
+            backendLine.textContent = supported && status?.backend
+                ? `Backend: ${status.backend} · ${status.platform || ''}`.replace(/ · $/, '')
+                : '';
+        }
+
+        if (!supported) {
+            [slider, muteBtn, outputSelect].forEach((el) => {
+                if (el) el.disabled = true;
+            });
+            // Keep refresh clickable so the user can retry after installing a
+            // Linux audio backend or plugging in a device.
+            if (refreshBtn) refreshBtn.disabled = false;
+            if (sliderValue) sliderValue.textContent = '—';
+            if (outputSelect) outputSelect.innerHTML = '<option value="">Audio unavailable</option>';
+            this.audioDeviceSignature = '';
+            return;
+        }
+
+        if (slider && !this.audioSliderDragging) {
+            const volume = Math.max(0, Math.min(100, Number(status.volume) || 0));
+            slider.disabled = false;
+            slider.value = String(volume);
+            if (sliderValue) sliderValue.textContent = `${volume}%`;
+        }
+        if (muteBtn) {
+            muteBtn.disabled = false;
+            muteBtn.textContent = status.muted ? '🔇 Unmute' : '🔊 Mute';
+            muteBtn.classList.toggle('active', !!status.muted);
+        }
+        if (refreshBtn) refreshBtn.disabled = false;
+
+        if (outputSelect) {
+            const devices = Array.isArray(status.devices) ? status.devices : [];
+            const signature = JSON.stringify(devices.map((d) => [d.id, d.name]))
+                + `|${status.output_device || ''}`;
+            outputSelect.disabled = devices.length === 0 || this.audioOutputSaving;
+            if (signature !== this.audioDeviceSignature || !outputSelect.options.length) {
+                this.audioDeviceSignature = signature;
+                outputSelect.innerHTML = devices.length
+                    ? devices.map((device) => {
+                        const id = this.escapeHtml(device.id || '');
+                        const name = this.escapeHtml(device.name || device.id || 'Audio output');
+                        const selected = String(device.id) === String(status.output_device) ? ' selected' : '';
+                        return `<option value="${id}" data-name="${name}"${selected}>${name}</option>`;
+                    }).join('')
+                    : '<option value="">No output devices found</option>';
+                if (status.output_device) {
+                    outputSelect.value = String(status.output_device);
+                }
+            }
+        }
+    }
+
+    async postAudio(endpoint, body, options = {}) {
+        if (!this.actions?.serverUrl) return null;
+        if (options.keepDragging) this.audioSliderDragging = true;
+        const seq = ++this.audioPostSeq;
+        try {
+            const response = await fetch(`${this.actions.serverUrl}${endpoint}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+            const result = await response.json();
+            if (!response.ok || !result.success) {
+                throw new Error(result.error || `HTTP ${response.status}`);
+            }
+            if (!options.keepDragging) this.audioSliderDragging = false;
+            this.audioOutputSaving = false;
+            if (seq >= this.audioAppliedSeq) {
+                this.audioAppliedSeq = seq;
+                this.applyAudioState(result);
+            }
+            return result;
+        } catch (error) {
+            if (!options.keepDragging) this.audioSliderDragging = false;
+            this.audioOutputSaving = false;
+            if (seq >= this.audioAppliedSeq) {
+                this.showToast(`Audio: ${error.message}`, 3000);
+                await this.loadAudioState(false);
+            }
+            return null;
         }
     }
 
@@ -1703,6 +1903,19 @@ class StudioUI {
             this.updateActionConfig(e.target.value);
         });
 
+        // Button span (merge/split grid cells)
+        const spanChanged = () => {
+            this.updateSpanHint();
+            const cols = parseInt(document.getElementById('input-col-span')?.value, 10) || 1;
+            const rows = parseInt(document.getElementById('input-row-span')?.value, 10) || 1;
+            this.applySelectedButtonSize(cols, rows);
+        };
+        document.getElementById('input-col-span')?.addEventListener('change', spanChanged);
+        document.getElementById('input-row-span')?.addEventListener('change', spanChanged);
+        document.getElementById('btn-split-button')?.addEventListener('click', () => {
+            this.splitSelectedButton();
+        });
+
         // Color picker sync
         const colorInput = document.getElementById('input-color');
         const colorText = document.getElementById('input-color-text');
@@ -1816,7 +2029,11 @@ class StudioUI {
         document.getElementById('btn-system')?.addEventListener('click', () => {
             const open = document.body.classList.toggle('system-open');
             document.getElementById('btn-system')?.classList.toggle('active', open);
-            if (open) this.loadSystemState();
+            if (open) {
+                this.loadSystemState();
+            } else {
+                this.stopAudioPolling();
+            }
         });
 
         this.applyStateHistoryCollapsed();
@@ -1829,6 +2046,46 @@ class StudioUI {
         document.getElementById('btn-close-system')?.addEventListener('click', () => {
             document.body.classList.remove('system-open');
             document.getElementById('btn-system')?.classList.remove('active');
+            this.stopAudioPolling();
+        });
+
+        // System audio controls
+        const audioSlider = document.getElementById('audio-volume');
+        audioSlider?.addEventListener('input', (e) => {
+            this.audioSliderDragging = true;
+            const value = parseInt(e.target.value, 10) || 0;
+            const label = document.getElementById('audio-volume-value');
+            if (label) label.textContent = `${value}%`;
+            if (this.audioDragTimer) clearTimeout(this.audioDragTimer);
+            this.audioDragTimer = setTimeout(() => {
+                this.postAudio('/api/audio/volume', { level: value }, { keepDragging: true });
+            }, 120);
+        });
+        audioSlider?.addEventListener('change', (e) => {
+            const value = parseInt(e.target.value, 10) || 0;
+            if (this.audioDragTimer) {
+                clearTimeout(this.audioDragTimer);
+                this.audioDragTimer = null;
+            }
+            this.audioSliderDragging = false;
+            this.postAudio('/api/audio/volume', { level: value });
+        });
+        document.getElementById('btn-audio-mute')?.addEventListener('click', () => {
+            this.postAudio('/api/audio/volume', { toggle_mute: true });
+        });
+        document.getElementById('audio-output-select')?.addEventListener('change', (e) => {
+            const deviceId = e.target.value;
+            if (!deviceId) return;
+            const option = e.target.selectedOptions?.[0];
+            this.audioOutputSaving = true;
+            e.target.disabled = true;
+            this.postAudio('/api/audio/output', {
+                device_id: deviceId,
+                device_name: option?.dataset?.name || undefined
+            });
+        });
+        document.getElementById('btn-audio-refresh')?.addEventListener('click', () => {
+            this.loadAudioState(true);
         });
 
         document.getElementById('btn-update-banner')?.addEventListener('click', (event) => {
@@ -2236,6 +2493,7 @@ class StudioUI {
     }
 
     openInspector(button) {
+        if (!button || button.covered) return;
         this.selectedButton = button;
         const inspector = document.getElementById('inspector-panel');
         const emptyState = inspector.querySelector('.inspector-empty');
@@ -2254,6 +2512,7 @@ class StudioUI {
         const actionType = button.config.action?.type || '';
         document.getElementById('select-action-type').value = actionType;
         this.updateActionConfig(actionType, button.config.action);
+        this.populateSpanControls(button);
         this.updateButtonPreview();
 
         // Highlight selected button
@@ -2261,6 +2520,119 @@ class StudioUI {
             btn.element.classList.remove('selected');
         });
         button.element.classList.add('selected');
+    }
+
+    populateSpanControls(button = this.selectedButton) {
+        if (!button) return;
+        const colSelect = document.getElementById('input-col-span');
+        const rowSelect = document.getElementById('input-row-span');
+        if (!colSelect || !rowSelect) return;
+        const cols = this.deck.config.cols || 4;
+        const rows = this.deck.config.rows || 3;
+        const maxCols = Math.max(1, cols - (button.col || 0));
+        const maxRows = Math.max(1, rows - (button.row || 0));
+        const currentCols = Math.max(1, Math.min(maxCols, button.config.colSpan || 1));
+        const currentRows = Math.max(1, Math.min(maxRows, button.config.rowSpan || 1));
+        const options = (max) => Array.from({ length: max }, (_, i) => {
+            const value = i + 1;
+            return `<option value="${value}">${value} cell${value === 1 ? '' : 's'}</option>`;
+        }).join('');
+        colSelect.innerHTML = options(maxCols);
+        rowSelect.innerHTML = options(maxRows);
+        colSelect.value = String(currentCols);
+        rowSelect.value = String(currentRows);
+        colSelect.disabled = maxCols <= 1;
+        rowSelect.disabled = maxRows <= 1;
+        const splitBtn = document.getElementById('btn-split-button');
+        if (splitBtn) {
+            splitBtn.disabled = (currentCols === 1 && currentRows === 1);
+        }
+        this.updateSpanHint();
+    }
+
+    updateSpanHint() {
+        const hint = document.getElementById('span-hint');
+        if (!hint || !this.selectedButton) return;
+        const cols = parseInt(document.getElementById('input-col-span')?.value, 10) || 1;
+        const rows = parseInt(document.getElementById('input-row-span')?.value, 10) || 1;
+        const splitBtn = document.getElementById('btn-split-button');
+        if (splitBtn) splitBtn.disabled = (cols === 1 && rows === 1);
+        const currentCols = this.selectedButton.config.colSpan || 1;
+        const currentRows = this.selectedButton.config.rowSpan || 1;
+        if (cols === currentCols && rows === currentRows) {
+            hint.textContent = (cols > 1 || rows > 1)
+                ? `Merged ${cols}×${rows} (${cols * rows} cells)`
+                : 'Single grid cell';
+            return;
+        }
+        let clearCount = 0;
+        try {
+            const spans = this.getGridSpans();
+            if (spans) {
+                const configs = this.deck.getAllButtons().map((btn) => ({ ...btn.config }));
+                const plan = spans.planMerge(
+                    configs, this.deck.config.rows, this.deck.config.cols,
+                    this.selectedButton.index, cols, rows
+                );
+                clearCount = plan.clearedContentIndices.length;
+            }
+        } catch (error) { /* hint only */ }
+        if (clearCount > 0) {
+            hint.textContent = `${cols}×${rows} — merging will clear ${clearCount} adjacent button${clearCount === 1 ? '' : 's'} with content`;
+        } else {
+            hint.textContent = `${cols}×${rows} — fills ${cols * rows} cell${cols * rows === 1 ? '' : 's'}`;
+        }
+    }
+
+    getGridSpans() {
+        return StudioGridSpansLib
+            || (typeof GridSpans !== 'undefined' ? GridSpans : null);
+    }
+
+    applySelectedButtonSize(colSpan, rowSpan) {
+        if (!this.selectedButton || !this.deck?.setButtonSize) return false;
+        const spans = this.getGridSpans();
+        if (!spans) return false;
+        const index = this.selectedButton.index;
+        const configs = this.deck.getAllButtons().map((btn) => ({ ...btn.config }));
+        const plan = spans.planMerge(
+            configs, this.deck.config.rows, this.deck.config.cols,
+            index, colSpan, rowSpan
+        );
+        if (plan.colSpan === (this.selectedButton.config.colSpan || 1)
+            && plan.rowSpan === (this.selectedButton.config.rowSpan || 1)) {
+            return true;
+        }
+        const clearedCount = plan.clearedContentIndices.length;
+        if (clearedCount > 0) {
+            const ok = confirm(
+                `Merge this button to ${plan.colSpan}×${plan.rowSpan}? ` +
+                `This will clear ${clearedCount} adjacent button${clearedCount === 1 ? '' : 's'} with content ` +
+                `(cell${clearedCount === 1 ? '' : 's'} ${plan.clearedContentIndices.map(i => i + 1).join(', ')}).`
+            );
+            if (!ok) {
+                this.populateSpanControls(this.selectedButton);
+                return false;
+            }
+        }
+        const applied = this.deck.setButtonSize(index, plan.colSpan, plan.rowSpan);
+        if (!applied) return false;
+        applied.clearedIndices.forEach((clearedIndex) => {
+            if (this.liveKeys?.unregisterWidget) this.liveKeys.unregisterWidget(clearedIndex);
+            if (this.deck.setButtonState) this.deck.setButtonState(this.deck.buttons[clearedIndex], 'idle');
+        });
+        this.populateSpanControls(this.selectedButton);
+        this.updateButtonPreview();
+        if (this.profiles) this.profiles.saveCurrentProfile();
+        this.showToast(applied.colSpan === 1 && applied.rowSpan === 1
+            ? 'Button split back to 1×1'
+            : `Button merged to ${applied.colSpan}×${applied.rowSpan}`);
+        return true;
+    }
+
+    splitSelectedButton() {
+        if (!this.selectedButton) return;
+        this.applySelectedButtonSize(1, 1);
     }
 
     closeInspector() {
@@ -2347,6 +2719,31 @@ class StudioUI {
                 return { label: action.dockerAction || 'Docker', icon: '🐳' };
             case 'macro':
                 return { label: 'Macro', icon: '⚙️' };
+            case 'audio_volume': {
+                const names = {
+                    volume_up: 'Volume +', volume_down: 'Volume −',
+                    toggle_mute: 'Mute Toggle', mute: 'Mute', unmute: 'Unmute',
+                    set: `Volume ${action.level ?? 50}%`
+                };
+                const icons = {
+                    volume_up: '🔊', volume_down: '🔉',
+                    toggle_mute: '🔇', mute: '🔇', unmute: '🔊', set: '🔊'
+                };
+                const op = String(action.operation || 'volume_up').toLowerCase();
+                return { label: names[op] || 'Audio Volume', icon: icons[op] || '🔊' };
+            }
+            case 'audio_output': {
+                const op = String(action.operation || 'next').toLowerCase();
+                const names = { next: 'Next Output', previous: 'Previous Output', prev: 'Previous Output' };
+                if (op === 'set') {
+                    const device = String(action.device_name || action.device_id || '').trim();
+                    const label = device
+                        ? `Audio: ${device.length > 16 ? `${device.slice(0, 16)}…` : device}`
+                        : 'Audio Output';
+                    return { label, icon: '🎧' };
+                }
+                return { label: names[op] || 'Audio Output', icon: '🎧' };
+            }
             case 'calendar':
                 return { label: 'Calendar', icon: '📅' };
             case 'spotify': {
@@ -2552,6 +2949,46 @@ class StudioUI {
                     </div>
                 </div>
                 <small style="display: block; margin-top: 6px; opacity: 0.7;">Modifiers: ctrl, alt, shift, win + key (a-z, 0-9, f1-f24, enter, tab, esc, arrows, media_play_pause, volume_up...). Ctrl+Alt+Delete is blocked by Windows.</small>
+            `,
+            'audio_volume': `
+                <div class="form-group">
+                    <label>Volume Operation</label>
+                    <select id="action-audio-volume-op" class="form-control">
+                        <option value="volume_up">Volume Up (+)</option>
+                        <option value="volume_down">Volume Down (−)</option>
+                        <option value="toggle_mute">Mute / Unmute (toggle)</option>
+                        <option value="mute">Mute</option>
+                        <option value="unmute">Unmute</option>
+                        <option value="set">Set exact level</option>
+                    </select>
+                </div>
+                <div class="form-group" id="audio-volume-step-group">
+                    <label>Step size (%)</label>
+                    <input type="number" id="action-audio-step" class="form-control" min="1" max="50" value="${existingAction?.step ?? 10}">
+                    <small style="opacity: 0.7;">How much to raise/lower on each press.</small>
+                </div>
+                <div class="form-group" id="audio-volume-level-group" style="display: none;">
+                    <label>Volume level (%)</label>
+                    <input type="number" id="action-audio-level" class="form-control" min="0" max="100" value="${existingAction?.level ?? 50}">
+                </div>
+                <small style="display: block; margin-top: 6px; opacity: 0.7;">Controls the PC master volume (Windows Core Audio, or Linux PulseAudio/PipeWire/ALSA). The phone/PC audio output changes — the ESP32 only triggers the action.</small>
+            `,
+            'audio_output': `
+                <div class="form-group">
+                    <label>Output Operation</label>
+                    <select id="action-audio-output-op" class="form-control">
+                        <option value="next">Next output device (cycle)</option>
+                        <option value="previous">Previous output device</option>
+                        <option value="set">Switch to a specific device</option>
+                    </select>
+                </div>
+                <div class="form-group" id="audio-output-device-group" style="display: none;">
+                    <label>Output device</label>
+                    <select id="action-audio-device" class="form-control">
+                        <option value="">Loading output devices…</option>
+                    </select>
+                    <small style="opacity: 0.7;">List comes from the companion PC. Refresh in ⚙ System → Audio if you plug in a new device.</small>
+                </div>
             `,
             'home_assistant': `
                 <div class="form-group" style="border: 1px solid var(--line); border-radius: 10px; padding: 10px;">
@@ -2771,6 +3208,14 @@ class StudioUI {
             this.setupSpotifyConfig(existingAction);
         }
 
+        if (actionType === 'audio_volume') {
+            this.setupAudioVolumeConfig(existingAction);
+        }
+
+        if (actionType === 'audio_output') {
+            this.setupAudioOutputConfig(existingAction);
+        }
+
         if (actionType === 'ws2812') {
             this.setupWs2812Config(existingAction);
         }
@@ -2854,6 +3299,85 @@ class StudioUI {
         const select = document.getElementById('action-spotify-operation');
         if (select && existingAction?.operation) {
             select.value = existingAction.operation;
+        }
+    }
+
+    setupAudioVolumeConfig(existingAction = null) {
+        const select = document.getElementById('action-audio-volume-op');
+        if (select) {
+            const raw = String(existingAction?.operation || 'volume_up').toLowerCase();
+            const aliases = {
+                up: 'volume_up', increase: 'volume_up',
+                down: 'volume_down', decrease: 'volume_down',
+                toggle: 'toggle_mute', mute_toggle: 'toggle_mute', togglemute: 'toggle_mute'
+            };
+            const operation = aliases[raw] || raw;
+            const allowed = ['volume_up', 'volume_down', 'toggle_mute', 'mute', 'unmute', 'set'];
+            select.value = allowed.includes(operation) ? operation : 'volume_up';
+        }
+        this.updateAudioVolumeFields();
+        select?.addEventListener('change', () => this.updateAudioVolumeFields());
+    }
+
+    updateAudioVolumeFields() {
+        const operation = document.getElementById('action-audio-volume-op')?.value || 'volume_up';
+        const stepGroup = document.getElementById('audio-volume-step-group');
+        const levelGroup = document.getElementById('audio-volume-level-group');
+        if (stepGroup) stepGroup.style.display = (operation === 'volume_up' || operation === 'volume_down') ? 'block' : 'none';
+        if (levelGroup) levelGroup.style.display = operation === 'set' ? 'block' : 'none';
+    }
+
+    setupAudioOutputConfig(existingAction = null) {
+        const opSelect = document.getElementById('action-audio-output-op');
+        const deviceGroup = document.getElementById('audio-output-device-group');
+        if (opSelect) {
+            const raw = String(existingAction?.operation || 'next').toLowerCase();
+            const aliases = { prev: 'previous', select: 'set' };
+            const operation = aliases[raw] || raw;
+            opSelect.value = ['next', 'previous', 'set'].includes(operation) ? operation : 'next';
+        }
+        const sync = () => {
+            if (deviceGroup) deviceGroup.style.display = opSelect?.value === 'set' ? 'block' : 'none';
+        };
+        opSelect?.addEventListener('change', sync);
+        sync();
+        this.loadAudioActionDevices(existingAction);
+    }
+
+    async loadAudioActionDevices(existingAction = null) {
+        const picker = document.getElementById('action-audio-device');
+        if (!picker) return;
+        const currentId = String(existingAction?.device_id || '');
+        const fallbackName = String(existingAction?.device_name || currentId || 'Current output');
+        let devices = [];
+        try {
+            const response = await fetch(`${this.actions.serverUrl}/api/audio/status`);
+            const status = await response.json();
+            if (response.ok && status.success && status.supported !== false) {
+                devices = Array.isArray(status.devices) ? status.devices : [];
+            }
+        } catch (error) { /* show current/fallback */ }
+        if (currentId && !devices.some((device) => String(device.id) === currentId)) {
+            devices = [{ id: currentId, name: fallbackName }, ...devices];
+        }
+        if (!devices.length) {
+            const fallback = fallbackName !== 'Current output' ? fallbackName : '';
+            devices = fallback ? [{ id: fallback, name: fallback }] : [];
+        }
+        if (picker.isConnected === false) return;
+        picker.innerHTML = devices.length
+            ? devices.map((device) => {
+                const id = this.escapeHtml(device.id || '');
+                const name = this.escapeHtml(device.name || device.id || 'Audio output');
+                return `<option value="${id}" data-name="${name}">${name}</option>`;
+            }).join('')
+            : '<option value="">No output devices available</option>';
+        if (currentId) {
+            picker.value = currentId;
+        } else if (existingAction?.device_name) {
+            const wanted = String(existingAction.device_name).toLowerCase();
+            const match = devices.find((device) => String(device.name || '').toLowerCase() === wanted);
+            if (match) picker.value = String(match.id);
         }
     }
 
@@ -3115,6 +3639,24 @@ class StudioUI {
         const row = document.createElement('div');
         row.className = 'macro-step';
         const type = step.type || 'keyboard_shortcut';
+        let stepValue = step.keys ?? step.app ?? step.url ?? step.command ?? step.text ?? step.ms
+            ?? (step.entity_id ? step.domain + '.' + step.service + ':' + step.entity_id : '');
+        if (type === 'audio_volume') {
+            const op = String(step.operation || 'toggle_mute').toLowerCase();
+            const alias = { up: 'volume_up', increase: 'volume_up', down: 'volume_down',
+                decrease: 'volume_down', toggle: 'toggle_mute', mute_toggle: 'toggle_mute' };
+            const normalized = alias[op] || op;
+            if (normalized === 'volume_up' || normalized === 'volume_down') {
+                stepValue = `${normalized === 'volume_up' ? 'up' : 'down'} ${step.step ?? 10}`;
+            } else if (normalized === 'set') {
+                stepValue = `set ${step.level ?? 50}`;
+            } else {
+                stepValue = normalized;
+            }
+        } else if (type === 'audio_output') {
+            const op = String(step.operation || 'next').toLowerCase();
+            stepValue = op === 'set' ? `set ${step.device_name || step.device_id || ''}`.trim() : op;
+        }
         row.innerHTML = `
             <div class="macro-step-row1">
                 <select class="macro-step-type form-control">
@@ -3124,9 +3666,11 @@ class StudioUI {
                     <option value="run_command" ${type === 'run_command' ? 'selected' : ''}>Command</option>
                     <option value="copy_text" ${type === 'copy_text' ? 'selected' : ''}>Copy text</option>
                     <option value="home_assistant" ${type === 'home_assistant' ? 'selected' : ''}>Home Asst</option>
+                    <option value="audio_volume" ${type === 'audio_volume' ? 'selected' : ''}>Audio volume</option>
+                    <option value="audio_output" ${type === 'audio_output' ? 'selected' : ''}>Audio output</option>
                     <option value="delay" ${type === 'delay' ? 'selected' : ''}>Wait</option>
                 </select>
-                <input class="macro-step-value form-control" placeholder="keys / app / url… (HA: domain.service:entity)" value="${this.attrValue(step.keys ?? step.app ?? step.url ?? step.command ?? step.text ?? step.ms ?? (step.entity_id ? step.domain + '.' + step.service + ':' + step.entity_id : ''))}">
+                <input class="macro-step-value form-control" placeholder="keys / app / url… (audio: up 10, set 50, next)" value="${this.attrValue(stepValue ?? '')}">
                 <button class="macro-step-capture btn btn-secondary" type="button" title="Press the keys instead of typing">🎹</button>
             </div>
             <div class="macro-step-row2">
@@ -3497,6 +4041,33 @@ class StudioUI {
                 container: document.getElementById('action-container').value
             }),
             'switch_profile': () => ({ type: 'switch_profile', name: document.getElementById('action-profile-name').value }),
+            'audio_volume': () => {
+                const operation = document.getElementById('action-audio-volume-op')?.value || 'volume_up';
+                const action = { type: 'audio_volume', operation };
+                if (operation === 'volume_up' || operation === 'volume_down') {
+                    const step = parseInt(document.getElementById('action-audio-step')?.value, 10);
+                    action.step = Math.max(1, Math.min(50, Number.isFinite(step) ? step : 10));
+                } else if (operation === 'set') {
+                    const level = parseInt(document.getElementById('action-audio-level')?.value, 10);
+                    action.level = Math.max(0, Math.min(100, Number.isFinite(level) ? level : 50));
+                }
+                return action;
+            },
+            'audio_output': () => {
+                const operation = document.getElementById('action-audio-output-op')?.value || 'next';
+                const action = { type: 'audio_output', operation };
+                if (operation === 'set') {
+                    const picker = document.getElementById('action-audio-device');
+                    const deviceId = picker?.value || '';
+                    if (!deviceId) {
+                        throw new Error('Select an audio output device first (refresh devices in System → Audio)');
+                    }
+                    action.device_id = deviceId;
+                    const name = picker?.selectedOptions?.[0]?.dataset?.name;
+                    if (name) action.device_name = name;
+                }
+                return action;
+            },
             'calendar': () => ({ type: 'calendar' }),
             'spotify': () => ({
                 type: 'spotify',
@@ -3533,6 +4104,40 @@ class StudioUI {
                         step.entity_id = m[3].toLowerCase();
                     }
                     else if (type === 'delay') step.ms = parseInt(value, 10) || 0;
+                    else if (type === 'audio_volume') {
+                        const parts = value.toLowerCase().split(/\s+/).filter(Boolean);
+                        const aliases = {
+                            up: 'volume_up', volume_up: 'volume_up', increase: 'volume_up',
+                            down: 'volume_down', volume_down: 'volume_down', decrease: 'volume_down',
+                            toggle: 'toggle_mute', toggle_mute: 'toggle_mute', mute_toggle: 'toggle_mute',
+                            mute: 'mute', unmute: 'unmute', set: 'set'
+                        };
+                        const operation = aliases[parts[0]] || 'toggle_mute';
+                        step.operation = operation;
+                        if (operation === 'volume_up' || operation === 'volume_down') {
+                            const stepSize = parseInt(parts[1], 10);
+                            step.step = Math.max(1, Math.min(50, Number.isFinite(stepSize) ? stepSize : 10));
+                        } else if (operation === 'set') {
+                            const level = parseInt(parts[1], 10);
+                            if (!Number.isFinite(level) || level < 0 || level > 100) {
+                                throw new Error('Audio macro step "set" needs a level 0–100 (e.g. set 50)');
+                            }
+                            step.level = level;
+                        }
+                    } else if (type === 'audio_output') {
+                        const raw = value.trim();
+                        const lower = raw.toLowerCase();
+                        if (lower.startsWith('set ')) {
+                            const device = raw.slice(4).trim();
+                            if (!device) throw new Error('Audio output macro step "set" needs a device id or name');
+                            step.operation = 'set';
+                            step.device_name = device;
+                        } else if (['previous', 'prev', 'next'].includes(lower)) {
+                            step.operation = lower === 'prev' ? 'previous' : lower;
+                        } else {
+                            step.operation = 'next';
+                        }
+                    }
                     if (delay > 0 && type !== 'delay') step.delay = Math.min(delay, 10000);
                     if (type && (value || type === 'delay')) steps.push(step);
                 });
