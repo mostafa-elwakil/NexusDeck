@@ -185,7 +185,7 @@ The Companion Server provides API endpoints for advanced actions.
 {
   "status": "ok",
   "server": "NexusDeck Companion Server",
-  "version": "2.4.16",
+  "version": "2.4.17",
   "transport": "wifi",
   "bt_only": false,
   "bt": { "connected": false, "phase": "idle" }
@@ -227,12 +227,12 @@ If the app is already running, its window is brought to the front (restored if m
   "success": true,
   "update": {
     "available": true,
-    "current": "2.4.16",
-    "latest": "2.4.16",
+    "current": "2.4.17",
+    "latest": "2.4.17",
     "status": "update-available",
-    "name": "NexusDeck v2.4.16",
-    "url": "https://github.com/mostafa-elwakil/NexusDeck/releases/download/v2.4.16/NexusDeck-Setup-latest-windows-x64.exe",
-    "release_url": "https://github.com/mostafa-elwakil/NexusDeck/releases/tag/v2.4.16",
+    "name": "NexusDeck v2.4.17",
+    "url": "https://github.com/mostafa-elwakil/NexusDeck/releases/download/v2.4.17/NexusDeck-Setup-latest-windows-x64.exe",
+    "release_url": "https://github.com/mostafa-elwakil/NexusDeck/releases/tag/v2.4.17",
     "checked_at": 1760000000,
     "error": ""
   }

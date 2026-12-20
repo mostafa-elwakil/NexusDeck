@@ -29,8 +29,8 @@ VSVersionInfo(
                         StringStruct('OriginalFilename', 'NexusDeckCompanion.exe'),
                         StringStruct('LegalCopyright', 'Copyright (C) 2026 Mostafa Elwakil'),
                         StringStruct('LegalTrademarks', 'NexusDeck'),
-                        StringStruct('FileVersion', '2.4.16'),
-                        StringStruct('ProductVersion', '2.4.16'),
+                        StringStruct('FileVersion', '2.4.17'),
+                        StringStruct('ProductVersion', '2.4.17'),
                         StringStruct('Comments', 'Publisher: Mostafa Elwakil'),
                     ],
                 )
