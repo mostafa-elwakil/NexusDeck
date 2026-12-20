@@ -6,7 +6,7 @@ A network-connected macro control deck built around the ESP32-2432S028 CYD displ
 
 - **12-button ESP32 touch interface** — fixed 4×3 grid in landscape mode, matching the web simulator exactly
 - **Merged / spanning buttons** — widen or heighten any button to span 2+ adjacent grid cells (e.g. 2×1, 2×2) in Studio; merged cards draw larger on the ESP32 and web deck, covered cells are cleared after confirmation, and **Split 1×1** restores them
-- **No hardcoded Wi-Fi or server IP** — first boot (or a 2.5s hold on the status bar) opens a `NexusDeck-Setup` Wi-Fi captive portal where you enter Wi-Fi credentials, the server URL, and the background color
+- **No hardcoded Wi-Fi or server IP** — on a blank deck the first boot shows an on-device **connection chooser**: tap **Bluetooth** to run without Wi-Fi (radio off, no portal), tap **Wi-Fi** for the `NexusDeck-Setup` captive portal, or tap **Wi-Fi Setup Portal** directly. Holding the top status bar for ~2.5s reopens the chooser anytime
 - **~1 second profile synchronization** — the ESP32 polls the server every second; changing a profile on either side syncs to the other automatically
 - **Real drawn icons** — button icons render as vector shapes on the ESP32 screen (play, clock, camera, envelope, gear, tomato, …), with text fallback for unknown icons
 - **Live widgets with real countdowns on ESP32** — timer, stopwatch, clock, uptime, CPU/RAM
@@ -99,8 +99,12 @@ Wi-Fi credentials, the server URL, and the background color are entered through 
 captive portal — `esp32-firmware/include/config.h` values are **ignored** by the firmware.
 
 1. Flash the firmware (see below) and power the ESP32.
-2. On first boot the screen shows **“WiFi Setup Needed”**.
-3. On your phone/PC, connect to the **`NexusDeck-Setup`** Wi-Fi network (password: `password123`).
+2. On first boot the screen shows **“Choose connection”** with three touch buttons:
+   - **Wi-Fi** — use saved Wi-Fi or continue to the setup portal,
+   - **Bluetooth** (Only) — use the deck over Bluetooth LE with no Wi-Fi and the Wi-Fi radio turned off,
+   - **Wi-Fi Setup Portal** — open `NexusDeck-Setup` directly.
+   If nothing is tapped for 30s it defaults to Bluetooth only, so the deck is usable without any network.
+3. For Wi-Fi setup, connect to the **`NexusDeck-Setup`** Wi-Fi network (password: `password123`).
 4. Open **`http://192.168.4.1`** and enter:
    - your home/office Wi-Fi SSID + password,
    - **Server URL**, e.g. `http://192.168.1.50:8765` (your PC’s LAN IP — find it with `ipconfig`),
@@ -108,7 +112,7 @@ captive portal — `esp32-firmware/include/config.h` values are **ignored** by t
    - optionally tick **Use Bluetooth only - Wi-Fi off** to skip Wi-Fi entirely and turn its radio off.
 5. Save — the ESP32 restarts and connects automatically. Settings persist across reboots.
 
-To change settings later, **hold the top status bar for ~2.5 seconds** to reopen the portal.
+To change connection later, **hold the top status bar for ~2.5 seconds** to reopen the connection chooser (Wi-Fi, Bluetooth only, or the Wi-Fi setup portal).
 
 > If the server PC gets a new DHCP address, just reopen the portal and update the Server URL —
 > or reserve a static IP for the PC in your router to avoid this entirely.
@@ -118,6 +122,7 @@ To change settings later, **hold the top status bar for ~2.5 seconds** to reopen
 The ESP32 also speaks Bluetooth LE directly to the companion — no pairing, no router, no setup portal:
 
 - The device always advertises as **`NaxusKey`** (shown on the boot splash); the status bar shows a **BT** dot — cyan while connected, orange while advertising.
+- On first boot you can pick **Bluetooth** directly on the ESP32 screen — no `NexusDeck-Setup` portal and no Wi-Fi required; the Wi-Fi radio stays off. Hold the top status bar to reopen the chooser and switch back to Wi-Fi.
 - Switch transport from the Studio selector:
   - **Wi-Fi (LAN)** — classic LAN transport.
   - **Bluetooth** — Bluetooth is primary; the deck keeps its Wi-Fi link warm as an automatic backup if Bluetooth drops.

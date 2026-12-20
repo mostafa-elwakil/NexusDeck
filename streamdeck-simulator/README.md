@@ -185,7 +185,7 @@ The Companion Server provides API endpoints for advanced actions.
 {
   "status": "ok",
   "server": "NexusDeck Companion Server",
-  "version": "2.4.15",
+  "version": "2.4.16",
   "transport": "wifi",
   "bt_only": false,
   "bt": { "connected": false, "phase": "idle" }
@@ -227,12 +227,12 @@ If the app is already running, its window is brought to the front (restored if m
   "success": true,
   "update": {
     "available": true,
-    "current": "2.4.15",
-    "latest": "2.4.15",
+    "current": "2.4.16",
+    "latest": "2.4.16",
     "status": "update-available",
-    "name": "NexusDeck v2.4.15",
-    "url": "https://github.com/mostafa-elwakil/NexusDeck/releases/download/v2.4.15/NexusDeck-Setup-latest-windows-x64.exe",
-    "release_url": "https://github.com/mostafa-elwakil/NexusDeck/releases/tag/v2.4.15",
+    "name": "NexusDeck v2.4.16",
+    "url": "https://github.com/mostafa-elwakil/NexusDeck/releases/download/v2.4.16/NexusDeck-Setup-latest-windows-x64.exe",
+    "release_url": "https://github.com/mostafa-elwakil/NexusDeck/releases/tag/v2.4.16",
     "checked_at": 1760000000,
     "error": ""
   }
@@ -394,9 +394,9 @@ To choose the browser for a URL send `browser` with the `open_url` action (empty
 
 ## 📶 توصيل الجهاز: WiFi أو Bluetooth / Deck transport: WiFi or Bluetooth
 
-الجهاز (ESP32) يتصل بالسيرفر المساعد عبر **WiFi** (الافتراضي) أو عبر **Bluetooth LE** — والتبديل يدوي من الاستوديو فقط. اسم البلوتوث ثابت: **`NaxusKey`**، ويبدأ البث فور الإقلاع (قبل الـ WiFi) ويظهر أيضاً على شاشة البداية.
+الجهاز (ESP32) يتصل بالسيرفر المساعد عبر **WiFi** (الافتراضي) أو عبر **Bluetooth LE** — والتبديل متاح من الاستوديو أو من شاشة الجهاز نفسها. اسم البلوتوث ثابت: **`NaxusKey`**، ويبدأ البث فور الإقلاع (قبل الـ WiFi) ويظهر أيضاً على شاشة البداية. عند أول تشغيل لجهاز جديد تظهر شاشة **Choose connection** على الجهاز لاختيار **Wi-Fi** أو **Bluetooth only** (بدون شبكة وبراديو WiFi مغلق) أو فتح بوابة الإعداد مباشرة — وضغط مطوّل على شريط الحالة يعيد فتحها في أي وقت.
 
-The deck reaches the companion over **WiFi** (default) or **Bluetooth LE**; you switch manually from the Studio. The BLE name is always **`NaxusKey`**, advertising starts at boot (before WiFi is even attempted) and the name is drawn on the splash screen.
+The deck reaches the companion over **WiFi** or **Bluetooth LE**; switch from the Studio or from the deck screen itself. The BLE name is always **`NaxusKey`**, advertising starts at boot (before WiFi is even attempted) and the name is drawn on the splash screen. On a fresh deck the first boot shows an on-device **Choose connection** screen: **Wi-Fi**, **Bluetooth only** (no network, WiFi radio off), or the **Wi-Fi Setup Portal** directly. Holding the top status bar reopens it anytime.
 
 1. افتح **System** في الاستوديو ثم قسم **Deck connection**.
    Open **System → Deck connection** in the Studio.
@@ -433,8 +433,8 @@ The values ride as `X-Deck-*` headers on the deck's own `/api/get-profile` reply
 
 **ملاحظات / Notes**
 
-- بدون شبكة WiFi؟ لا حاجة لبوابة `NexusDeck-Setup`: اختر **Bluetooth only (WiFi off)** من الاستوديو أو ثبّت `NaxusKey` من أي تطبيق BLE، أو علّم **Use Bluetooth only - WiFi off** في البوابة (يُغلق راديو WiFi تماماً). وإن فشل الاتصال بـ WiFi عند الإقلاع فسيفتح البلوتوث تلقائياً كخط إنقاذ.
-  No WiFi at all? The `NexusDeck-Setup` portal is optional: pick **Bluetooth only (WiFi off)** in the Studio or use `NaxusKey` from any BLE app, or tick **Use Bluetooth only - WiFi off** in the portal (turns the WiFi radio off completely). If WiFi fails at boot the BLE link starts automatically as a rescue path.
+- بدون شبكة WiFi؟ اختر **Bluetooth** من شاشة **Choose connection** على الجهاز عند أول تشغيل (أو من الاستوديو باختيار **Bluetooth only (WiFi off)**)، أو علّم **Use Bluetooth only - WiFi off** في البوابة (يُغلق راديو WiFi تماماً). وإن فشل الاتصال بـ WiFi عند الإقلاع فسيفتح البلوتوث تلقائياً كخط إنقاذ.
+  No WiFi at all? Pick **Bluetooth** on the deck's **Choose connection** screen at first boot (or **Bluetooth only (WiFi off)** in the Studio), or tick **Use Bluetooth only - WiFi off** in the portal (turns the WiFi radio off completely). If WiFi fails at boot the BLE link starts automatically as a rescue path.
 - بث الموسيقى يحتاج WiFi دائماً؛ البلوتوث للتحكم فقط (أزرار، بروفايلات، LED، إحصائيات).
   Music streaming always needs WiFi; Bluetooth carries control only (buttons, profiles, LED, stats).
 - البلوتوث يظهر في شريط الحالة كنقطة **BT** سماوية عند الاتصال وبرتقالية أثناء البحث.

@@ -634,6 +634,17 @@ void setupWiFi();
 void serviceBackupWifi();
 void openSetupPortal();
 void drawSetupQR();
+
+// On-device transport chooser (first boot + hold top bar). Returns one of
+// these values; TX_CANCEL means the timeout expired or the screen was left.
+enum TransportChoice {
+    TX_CANCEL = 0,
+    TX_WIFI = 1,
+    TX_BT_ONLY = 2,
+    TX_PORTAL = 3,
+};
+int showTransportChooser(uint32_t timeoutMs);
+void redrawCurrentScreen();
 void setupDisplay();
 void setupTouch();
 void drawButton(uint8_t index);
@@ -725,7 +736,7 @@ String homeClockHM();
 
 // Build tag shown on the boot screen + Serial so the flashed version is
 // visible on the device itself (no serial monitor needed to tell versions).
-const char* FW_TAG = "touch-v20-ble";
+const char* FW_TAG = "touch-v21-ble";
 
 // Bluetooth name shown to phones / the companion app. Fixed on purpose: the
 // companion scans for this exact name, and the user asked to see "NaxusKey"
@@ -825,6 +836,43 @@ void setup() {
         buttons[i].pomoAlert = false;
         buttons[i].pomoAlertUntil = 0;
         buttons[i].pomoLastTap = 0;
+    }
+
+    // First boot on a blank deck: pick the transport on the deck itself
+    // before any WiFi attempt. "Bluetooth only" boots straight into the BLE
+    // link (WiFi radio off), so no router and no captive portal are needed.
+    if (prefGetInt("boot_choice", 0) == 0 && !btMode) {
+        bool hasSavedWifi = prefGetString("wifi_ssid").length() > 0;
+        if (!hasSavedWifi) {
+            int choice = showTransportChooser(30000);
+            if (choice == TX_WIFI) {
+                prefPutBool("bt_mode", false);
+                prefPutBool("bt_only", false);
+                prefPutInt("boot_choice", 1);
+                btMode = false;
+                btOnly = false;
+                Serial.println("First boot: Wi-Fi selected");
+            } else if (choice == TX_PORTAL) {
+                prefPutBool("bt_mode", false);
+                prefPutBool("bt_only", false);
+                prefPutBool("portal_once", true);
+                prefPutInt("boot_choice", 1);
+                Serial.println("First boot: Wi-Fi setup portal selected - restarting");
+                delay(250);
+                ESP.restart();
+            } else {
+                // Bluetooth only (also the timeout default): the deck is
+                // immediately usable over BLE with no network at all.
+                prefPutBool("bt_mode", true);
+                prefPutBool("bt_only", true);
+                prefPutInt("boot_choice", 2);
+                btMode = true;
+                btOnly = true;
+                Serial.println(choice == TX_BT_ONLY
+                                   ? "First boot: Bluetooth only selected"
+                                   : "First boot: no choice - defaulting to Bluetooth only");
+            }
+        }
     }
 
     // Connect to WiFi or launch NexusDeck-Setup portal
@@ -1113,8 +1161,8 @@ void loop() {
         }
     }
 
-    // Hold top area/status bar for 2.5s to trigger NexusDeck-Setup portal anytime.
-    // The timer MUST reset on release, otherwise any later short tap opens the portal.
+    // Hold top area/status bar for 2.5s to open the connection chooser anytime.
+    // The timer MUST reset on release, otherwise any later short tap opens it.
     static unsigned long portalHoldStart = 0;
     if (touchDown) {
         TS_Point p = touchPoint;
@@ -1122,7 +1170,44 @@ void loop() {
             if (portalHoldStart == 0) portalHoldStart = millis();
             if (millis() - portalHoldStart > 2500) {
                 portalHoldStart = 0;
-                openSetupPortal();
+                int choice = showTransportChooser(20000);
+                bool restart = false;
+                if (choice == TX_WIFI) {
+                    if (!btMode && !btOnly && wifiConnected) {
+                        Serial.println("Transport chooser: staying on Wi-Fi");
+                    } else {
+                        prefPutBool("bt_mode", false);
+                        prefPutBool("bt_only", false);
+                        prefPutInt("boot_choice", 1);
+                        Serial.println("Transport chooser: Wi-Fi selected - restarting");
+                        restart = true;
+                    }
+                } else if (choice == TX_BT_ONLY) {
+                    if (btMode && btOnly) {
+                        Serial.println("Transport chooser: already Bluetooth only");
+                    } else {
+                        prefPutBool("bt_mode", true);
+                        prefPutBool("bt_only", true);
+                        prefPutInt("boot_choice", 2);
+                        Serial.println("Transport chooser: Bluetooth only selected - restarting");
+                        restart = true;
+                    }
+                } else if (choice == TX_PORTAL) {
+                    prefPutBool("bt_mode", false);
+                    prefPutBool("bt_only", false);
+                    prefPutBool("portal_once", true);
+                    prefPutInt("boot_choice", 1);
+                    Serial.println("Transport chooser: Wi-Fi setup portal selected - restarting");
+                    restart = true;
+                }
+                if (restart) {
+                    delay(250);
+                    ESP.restart();
+                }
+                ignoreTouchUntil = millis() + 600;
+                touchDebounceUntil = millis() + 600;
+                redrawCurrentScreen();
+                return;
             }
         } else {
             portalHoldStart = 0;
@@ -1438,6 +1523,7 @@ void nexusSaveCallback() {
         prefPutBool("bt_mode", true);
         prefPutBool("bt_only", true);
         Serial.println("Bluetooth selected in the portal - will restart into BLE only");
+        prefPutInt("boot_choice", 2);
     }
 }
 
@@ -1497,6 +1583,7 @@ void openSetupPortal() {
     if (custom_bt.getValue()[0] != '\0') {
         prefPutBool("bt_mode", true);
         prefPutBool("bt_only", true);
+        prefPutInt("boot_choice", 2);
         Serial.println("Bluetooth selected in the portal - restarting");
         delay(300);
         ESP.restart();
@@ -1555,9 +1642,151 @@ void openSetupPortal() {
         }
     }
 
+    prefPutInt("boot_choice", 1);
     Serial.println("Setup saved, restarting...");
     delay(500);
     ESP.restart();
+}
+
+// ===== On-device transport chooser =====
+// Shown on a blank deck at first boot, and any time the top bar is held in
+// Bluetooth mode. Draws two big touch cards (Wi-Fi / Bluetooth only) plus a
+// direct Wi-Fi Setup Portal button. Returns TX_CANCEL when the timeout expires
+// (or timeoutMs == 0 waits forever).
+static const int16_t TX_CARD_Y = 44;
+static const int16_t TX_CARD_H = 122;
+
+static int8_t transportHitTest(uint16_t x, uint16_t y) {
+    if (y >= TX_CARD_Y && y <= TX_CARD_Y + TX_CARD_H) {
+        if (x >= 10 && x <= 154) return TX_WIFI;
+        if (x >= 166 && x <= 310) return TX_BT_ONLY;
+    }
+    if (x >= 54 && x <= 266 && y >= 180 && y <= 222) return TX_PORTAL;
+    return -1;
+}
+
+static void drawTransportChooser() {
+    uint16_t wifiCard = tft.color565(16, 34, 58);
+    uint16_t btCard = tft.color565(14, 44, 28);
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.drawString("Choose connection", SCREEN_WIDTH / 2, 18, 2);
+
+    // Wi-Fi card
+    tft.fillRoundRect(10, TX_CARD_Y, 144, TX_CARD_H, 8, wifiCard);
+    tft.drawRoundRect(10, TX_CARD_Y, 144, TX_CARD_H, 8, TFT_CYAN);
+    tft.setTextColor(TFT_CYAN, wifiCard);
+    tft.drawString("Wi-Fi", 82, TX_CARD_Y + 34, 4);
+    tft.setTextColor(TFT_WHITE, wifiCard);
+    tft.drawString("Use saved network", 82, TX_CARD_Y + 76, 1);
+    tft.drawString("or setup portal", 82, TX_CARD_Y + 92, 1);
+
+    // Bluetooth-only card
+    tft.fillRoundRect(166, TX_CARD_Y, 144, TX_CARD_H, 8, btCard);
+    tft.drawRoundRect(166, TX_CARD_Y, 144, TX_CARD_H, 8, TFT_GREEN);
+    tft.setTextColor(TFT_GREEN, btCard);
+    tft.drawString("Bluetooth", 238, TX_CARD_Y + 30, 4);
+    tft.setTextColor(TFT_WHITE, btCard);
+    tft.drawString("Only", 238, TX_CARD_Y + 58, 2);
+    tft.drawString("No Wi-Fi needed", 238, TX_CARD_Y + 92, 1);
+
+    // Direct setup portal button
+    tft.fillRoundRect(54, 180, 212, 42, 8, TFT_DARKGREY);
+    tft.drawRoundRect(54, 180, 212, 42, 8, TFT_LIGHTGREY);
+    tft.setTextColor(TFT_WHITE, TFT_DARKGREY);
+    tft.drawString("Wi-Fi Setup Portal", SCREEN_WIDTH / 2, 201, 2);
+
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
+    tft.drawString("Hold top bar anytime", SCREEN_WIDTH / 2, 232, 1);
+}
+
+static void drawTransportHighlight(int8_t choice) {
+    if (choice == TX_WIFI) {
+        tft.drawRoundRect(9, TX_CARD_Y - 1, 146, TX_CARD_H + 2, 9, TFT_WHITE);
+        tft.drawRoundRect(10, TX_CARD_Y, 144, TX_CARD_H, 8, TFT_WHITE);
+    } else if (choice == TX_BT_ONLY) {
+        tft.drawRoundRect(165, TX_CARD_Y - 1, 146, TX_CARD_H + 2, 9, TFT_WHITE);
+        tft.drawRoundRect(166, TX_CARD_Y, 144, TX_CARD_H, 8, TFT_WHITE);
+    } else if (choice == TX_PORTAL) {
+        tft.drawRoundRect(53, 179, 214, 44, 9, TFT_WHITE);
+        tft.drawRoundRect(54, 180, 212, 42, 8, TFT_WHITE);
+    }
+}
+
+int showTransportChooser(uint32_t timeoutMs) {
+    Serial.println("Transport chooser shown");
+    drawTransportChooser();
+    unsigned long startedAt = millis();
+    unsigned long releasedAt = 0;
+    bool armed = false;
+    int8_t highlight = -1;
+
+    while (true) {
+        bool pressed = false;
+        uint16_t tx = 0, ty = 0;
+        if (touch.tirqTouched() && touch.touched()) {
+            TS_Point samples[5];
+            int16_t xs[5], ys[5], zs[5];
+            for (uint8_t i = 0; i < 5; i++) {
+                samples[i] = touch.getPoint();
+                xs[i] = samples[i].x;
+                ys[i] = samples[i].y;
+                zs[i] = samples[i].z;
+            }
+            TS_Point p;
+            p.x = median5(xs);
+            p.y = median5(ys);
+            p.z = median5(zs);
+            if (p.z >= Z_MIN) {
+                mapTouchRaw(p, tx, ty);
+                pressed = true;
+            }
+        }
+        if (pressed) {
+            releasedAt = 0;
+            if (armed) {
+                int8_t hit = transportHitTest(tx, ty);
+                if (hit >= 0) {
+                    Serial.printf("Transport chooser pick=%d\n", (int)hit);
+                    if (hit != highlight) {
+                        if (highlight >= 0) drawTransportChooser();
+                        drawTransportHighlight(hit);
+                        highlight = hit;
+                    }
+                    // Wait for the finger to lift so the tap cannot leak into
+                    // the deck UI behind this screen.
+                    unsigned long liftDeadline = millis() + 2000;
+                    while (millis() < liftDeadline) {
+                        delay(15);
+                        if (!(touch.tirqTouched() && touch.touched())) break;
+                    }
+                    delay(60);
+                    return hit;
+                }
+            }
+        } else {
+            if (releasedAt == 0) releasedAt = millis();
+            if (!armed && millis() - releasedAt >= 150) armed = true;
+        }
+        if (timeoutMs > 0 && millis() - startedAt >= timeoutMs) {
+            return TX_CANCEL;
+        }
+        btlink::loop();
+        delay(15);
+    }
+}
+
+void redrawCurrentScreen() {
+    if (touchCalPageActive) { drawTouchCalPage(); return; }
+    if (homePageActive) { drawHomePage(); return; }
+    if (musicPageActive) { drawMusicPage(); return; }
+    if (calPageActive) { drawCalendarPage(); return; }
+    if (spotPageActive) { drawSpotifyPage(); return; }
+    if (pomoPageActive) { drawPomoPage(); return; }
+    drawAllButtons();
+    drawStatusBar();
 }
 
 // ===== WiFi Setup =====
@@ -1615,6 +1844,16 @@ void setupWiFi() {
         return;
     }
 
+    // "Wi-Fi Setup Portal" picked from the chooser: skip the saved-network
+    // fast path and open the portal directly, even when credentials exist.
+    bool portalOnce = prefGetBool("portal_once", false);
+    if (portalOnce) {
+        prefPutBool("portal_once", false);
+        WiFi.mode(WIFI_STA);
+        openSetupPortal();
+        return;
+    }
+
     String savedSsid = prefGetString("wifi_ssid");
     if (savedSsid.length() > 0) {
         tft.fillScreen(deckBackgroundColor);
@@ -1624,6 +1863,7 @@ void setupWiFi() {
         Serial.printf("Trying saved WiFi \"%s\"\n", savedSsid.c_str());
         if (connectSavedWifi(25000)) {
             wifiConnected = true;
+            prefPutInt("boot_choice", 1);
             tft.fillScreen(deckBackgroundColor);
             tft.setTextColor(TFT_GREEN, deckBackgroundColor);
             tft.drawString("WiFi Connected!", SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2 - 20, 4);
@@ -1688,6 +1928,7 @@ void setupWiFi() {
     if (custom_bt.getValue()[0] != '\0') {
         prefPutBool("bt_mode", true);
         prefPutBool("bt_only", true);
+        prefPutInt("boot_choice", 2);
         Serial.println("Bluetooth selected in the portal - restarting");
         delay(300);
         ESP.restart();
@@ -1748,6 +1989,7 @@ void setupWiFi() {
 
     wifiConnected = (WiFi.status() == WL_CONNECTED);
     if (wifiConnected) {
+        prefPutInt("boot_choice", 1);
         if (!btlink::enabled()) WiFi.setSleep(false);
         WiFi.setTxPower(WIFI_POWER_11dBm);
         // Remember what the portal actually joined, so the next boot can use
@@ -2925,6 +3167,7 @@ void commitTransportSwitch() {
     transportSwitchPending = false;
     prefPutBool("bt_mode", transportSwitchToBt);
     prefPutBool("bt_only", transportSwitchToBt && transportSwitchBtOnly);
+    prefPutInt("boot_choice", transportSwitchToBt ? 2 : 1);
     if (!transportSwitchToBt) Serial.println("Transport switched to WiFi - restarting");
     else if (transportSwitchBtOnly)
         Serial.println("Transport switched to Bluetooth only (WiFi off) - restarting");
