@@ -31,8 +31,13 @@ DefaultGroupName=NexusDeck
 PrivilegesRequired=admin
 OutputDir=.
 OutputBaseFilename=NexusDeck-Setup-{#MyAppVersion}-windows-x64
-Compression=lzma2/max
-SolidCompression=yes
+; Store the payload uncompressed on purpose. The companion exe is already a
+; compressed PyInstaller archive, so LZMA2 only saved ~1 MB here while nesting
+; one compressed executable inside another compressed container - a classic
+; antivirus false-positive pattern (Kaspersky flagged v2.4.16 as
+; Trojan.Win64.Agent even though the same exe scans clean on its own).
+Compression=none
+SolidCompression=no
 WizardStyle=modern
 CloseApplications=yes
 CloseApplicationsFilter=NexusDeckCompanion.exe
