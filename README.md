@@ -57,6 +57,25 @@ Get the latest release from **GitHub → Releases**:
 2. Open `https://nexusdeck/` (the installer sets this up; portable copies open `http://localhost:8765/`).
 3. Your profiles/settings are saved next to the executable and survive updates — just overwrite the old executable with the new one.
 
+### Verify downloads (SHA-256)
+
+Every release asset has a matching `.sha256` file, and the release workflow
+verifies every checksum before publishing (it fails if a hash does not match or
+if an asset is missing its checksum).
+
+**Windows (PowerShell):**
+```powershell
+Get-FileHash .\NexusDeck-Setup-latest-windows-x64.exe -Algorithm SHA256
+Get-Content .\NexusDeck-Setup-latest-windows-x64.exe.sha256
+```
+Compare the two hashes (case-insensitive); they must match.
+
+**Linux:**
+```bash
+sha256sum -c NexusDeck-latest-linux-x64.tar.gz.sha256
+sha256sum -c firmware-esp32-2432S028-latest.bin.sha256
+```
+
 ### Run in background (autostart at login)
 
 Click the **⚙ System** button in the web toolbar and turn on **Run in background**:
@@ -65,7 +84,7 @@ Click the **⚙ System** button in the web toolbar and turn on **Run in backgrou
 - The **Updates** row shows the running version and checks GitHub Releases automatically (on startup and every 6 hours); **Check now** forces an immediate check and **Download update** opens the installer when a newer release exists. The toolbar also shows an **Update** button whenever a newer version is available.
 - The **Quit** button in the same panel stops the server (relaunch it from the app menu / shortcut).
 
-> **Windows note:** the `.exe` is unsigned, so SmartScreen may show an "Unknown publisher" prompt on first run — click *More info → Run anyway*. The installer also auto-closes a running instance before updating.
+> **Windows note:** the `.exe` is unsigned, so SmartScreen may show an "Unknown publisher" prompt on first run — click *More info → Run anyway*. Some antivirus engines (for example Kaspersky `UDS:Trojan.Win64.Agent`) may flag the unsigned PyInstaller/Inno Setup installer as a false positive; verify its SHA-256 above, then add an exclusion or report it as a false positive instead of disinfecting. The installer also auto-closes a running instance before updating.
 >
 > The installed/portable `.exe` shows **no console window at all** — it runs silently in the background. Server logs go to `companion.log` in the state folder above. To stop it: web UI **⚙ System → Quit**, Task Manager (`NexusDeckCompanion.exe`), or `taskkill /IM NexusDeckCompanion.exe /F`.
 

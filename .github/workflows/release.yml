@@ -68,6 +68,11 @@ jobs:
           $zip = "NexusDeck-$ver-windows-x64.zip"
           Compress-Archive -Path pkg/* -DestinationPath $zip -Force
           (Get-FileHash $zip -Algorithm SHA256).Hash + "  $zip" | Out-File "$zip.sha256" -Encoding ascii
+          # Fail fast if the checksum file does not match the built archive.
+          $actual = (Get-FileHash $zip -Algorithm SHA256).Hash
+          $listed = ((Get-Content "$zip.sha256" -Raw).Trim() -split '\s+')[0]
+          if ($actual -ne $listed) { Write-Error "SHA-256 mismatch for $zip"; exit 1 }
+          Write-Host "SHA-256 OK: $zip $actual"
           Get-ChildItem *.zip, *.sha256
 
       - name: Upload artifact
@@ -121,10 +126,13 @@ jobs:
           tarball="NexusDeck-$ver-linux-x64.tar.gz"
           tar -czf "$tarball" -C pkg .
           sha256sum "$tarball" > "$tarball.sha256"
+          # Fail fast if the checksum file does not match the built tarball.
+          sha256sum -c "$tarball.sha256"
           # Fixed "latest" name so the website can link directly to
           # releases/latest/download/<fixed-name> without visiting the repo.
           cp "$tarball" "NexusDeck-latest-linux-x64.tar.gz"
           sha256sum "NexusDeck-latest-linux-x64.tar.gz" > "NexusDeck-latest-linux-x64.tar.gz.sha256"
+          sha256sum -c "NexusDeck-latest-linux-x64.tar.gz.sha256"
           ls -la *.tar.gz *.sha256
 
       - name: Upload artifact
@@ -155,9 +163,12 @@ jobs:
           cp esp32-firmware/.pio/build/esp32-2432S028/firmware.bin \
              "firmware-esp32-2432S028-$ver.bin"
           sha256sum "firmware-esp32-2432S028-$ver.bin" > "firmware-esp32-2432S028-$ver.bin.sha256"
+          # Fail fast if the checksum file does not match the built firmware.
+          sha256sum -c "firmware-esp32-2432S028-$ver.bin.sha256"
           # Fixed "latest" name for direct website downloads.
           cp "firmware-esp32-2432S028-$ver.bin" "firmware-esp32-2432S028-latest.bin"
           sha256sum "firmware-esp32-2432S028-latest.bin" > "firmware-esp32-2432S028-latest.bin.sha256"
+          sha256sum -c "firmware-esp32-2432S028-latest.bin.sha256"
           ls -la firmware-esp32-*.bin*
 
       - name: Upload artifact
@@ -245,6 +256,19 @@ jobs:
           # releases/latest/download/NexusDeck-Setup-latest-windows-x64.exe.
           Copy-Item $exe.FullName "installer-out/NexusDeck-Setup-latest-windows-x64.exe"
           (Get-FileHash "installer-out/NexusDeck-Setup-latest-windows-x64.exe" -Algorithm SHA256).Hash + "  NexusDeck-Setup-latest-windows-x64.exe" | Out-File "installer-out/NexusDeck-Setup-latest-windows-x64.exe.sha256" -Encoding ascii
+          # Fail fast if the checksum files do not match the installers, or if
+          # the "latest" copy differs from the versioned one.
+          $versionedHash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash
+          $latestHash = (Get-FileHash "installer-out/NexusDeck-Setup-latest-windows-x64.exe" -Algorithm SHA256).Hash
+          if ($versionedHash -ne $latestHash) { Write-Error "Latest installer differs from $($exe.Name)"; exit 1 }
+          foreach ($pair in @(
+            @($exe.FullName, "$($exe.FullName).sha256"),
+            @("installer-out/NexusDeck-Setup-latest-windows-x64.exe", "installer-out/NexusDeck-Setup-latest-windows-x64.exe.sha256")
+          )) {
+            $listed = ((Get-Content $pair[1] -Raw).Trim() -split '\s+')[0]
+            if ($listed -ne $versionedHash) { Write-Error "SHA-256 mismatch in $($pair[1])"; exit 1 }
+            Write-Host "SHA-256 OK: $($pair[0]) $listed"
+          }
           Get-ChildItem installer-out/
 
       - name: Upload artifact
@@ -264,6 +288,65 @@ jobs:
         with:
           path: release-files
           merge-multiple: true
+
+      - name: Verify SHA-256 checksums
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import pathlib
+          import sys
+
+          root = pathlib.Path('release-files')
+          artifacts = sorted(
+              p for p in root.iterdir()
+              if p.is_file() and p.suffix != '.sha256'
+          )
+          checksums = sorted(root.glob('*.sha256'))
+          if not artifacts:
+              sys.exit('No release artifacts found')
+          if not checksums:
+              sys.exit('No .sha256 checksum files found')
+
+          errors = []
+          verified = set()
+          for checksum in checksums:
+              lines = [line.strip() for line in checksum.read_text(
+                  encoding='utf-8', errors='replace').splitlines() if line.strip()]
+              if len(lines) != 1:
+                  errors.append(f'{checksum.name}: expected 1 line, got {len(lines)}')
+                  continue
+              parts = lines[0].split()
+              if len(parts) < 2:
+                  errors.append(f'{checksum.name}: malformed checksum line')
+                  continue
+              expected, filename = parts[0].lower(), parts[-1].lstrip('*')
+              target = root / filename
+              if not target.is_file():
+                  errors.append(f'{checksum.name}: target {filename} is missing')
+                  continue
+              actual = hashlib.sha256(target.read_bytes()).hexdigest()
+              if actual != expected:
+                  errors.append(
+                      f'{checksum.name}: SHA-256 mismatch for {filename} '
+                      f'(expected {expected}, got {actual})')
+                  continue
+              verified.add(filename)
+              print(f'OK  {filename}  {actual}')
+
+          for artifact in artifacts:
+              if artifact.name not in verified:
+                  errors.append(
+                      f'{artifact.name}: no matching verified .sha256 file')
+              if not (root / f'{artifact.name}.sha256').is_file():
+                  errors.append(
+                      f'{artifact.name}: missing {artifact.name}.sha256')
+
+          if errors:
+              for error in errors:
+                  print(f'::error::{error}')
+              sys.exit(1)
+          print(f'Verified {len(verified)} artifacts against SHA-256 checksums')
+          PY
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
