@@ -38,6 +38,15 @@ The `real/` folder also holds the full uncropped live captures used as sources
 / Actions / Widgets, System / Security / Transport panels, LED panel, mobile
 player, and the redesigned website hero + downloads section.
 
+## Style reference video
+
+`style-reference.mp4` is a ~22-second 1920×1080 30fps motion style reference
+built from 9 of the scene cards (`s01`, `s03`, `s04`, `s05`, `s07`, `s09`,
+`s11`, `s15`, `s16`). It demonstrates the intended motion language: slow
+editorial Ken Burns pushes/pulls, dip-to-cream transitions (no overlapping
+typography), a warm ambient pad bed, and a clean fade in/out. Use it as the
+motion/typography/color reference when assembling the full English video.
+
 ## Regenerate the cards
 
 Requires Python 3 with Pillow:
