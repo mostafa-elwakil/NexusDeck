@@ -1,5 +1,32 @@
 /* NexusDeck landing page — progressive enhancement only */
 
+/* Mobile navigation toggle */
+(function () {
+    var toggle = document.getElementById("nav-toggle");
+    var links = document.getElementById("nav-links");
+    if (!toggle || !links) return;
+
+    function closeMenu() {
+        links.classList.remove("is-open");
+        toggle.setAttribute("aria-expanded", "false");
+        toggle.setAttribute("aria-label", "Open menu");
+    }
+
+    toggle.addEventListener("click", function () {
+        var isOpen = links.classList.toggle("is-open");
+        toggle.setAttribute("aria-expanded", isOpen ? "true" : "false");
+        toggle.setAttribute("aria-label", isOpen ? "Close menu" : "Open menu");
+    });
+
+    links.querySelectorAll("a").forEach(function (a) {
+        a.addEventListener("click", closeMenu);
+    });
+
+    document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") closeMenu();
+    });
+})();
+
 /* Reveal-on-scroll (falls back to visible via CSS if JS is off) */
 (function () {
     if (!("IntersectionObserver" in window)) {
@@ -21,20 +48,6 @@
     document.querySelectorAll(".reveal").forEach(function (el) {
         observer.observe(el);
     });
-})();
-
-/* Mock device clock ticks to feel alive */
-(function () {
-    var clock = document.getElementById("mock-clock");
-    if (!clock) return;
-
-    function tick() {
-        var now = new Date();
-        clock.textContent = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
-    }
-
-    tick();
-    setInterval(tick, 10000);
 })();
 
 /* Direct-download resolver: point download buttons at the newest release

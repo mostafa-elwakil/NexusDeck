@@ -4,183 +4,296 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>NexusDeck — Turn a $10 ESP32 screen into your own Stream Deck</title>
-    <meta name="description" content="NexusDeck turns an ESP32 Cheap Yellow Display (ESP32-2432S028R) into an 4×3 macro deck with live widgets and a WS2812B LED matrix — over Wi-Fi or Bluetooth LE, offline, free and open source.">
+    <meta name="description" content="NexusDeck turns an ESP32 Cheap Yellow Display (ESP32-2432S028R) into a 4×3 macro deck with live widgets and a WS2812B LED matrix — over Wi-Fi or Bluetooth LE, offline, free and open source.">
     <meta name="author" content="Mostafa Elwakil">
     <meta name="publisher" content="Mostafa Elwakil">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500;600;700&family=Lora:wght@500;600;700&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
 
-    <nav class="navbar" aria-label="Main navigation">
-        <div class="container">
-            <a class="logo" href="#top">
-                <span class="logo-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
-                NexusDeck
-            </a>
-            <div class="nav-links">
-                <a href="#download">Download</a>
-                <a href="#features">Features</a>
-                <a href="#pricing">Pricing</a>
-                <a href="#setup">Setup</a>
-                <a href="#faq">FAQ</a>
-                <a href="https://github.com/mostafa-elwakil/NexusDeck">GitHub</a>
+    <header class="site-header">
+        <nav class="navbar" aria-label="Main navigation">
+            <div class="container navbar-inner">
+                <a class="logo" href="#top" aria-label="NexusDeck home">
+                    <span class="logo-title">NexusDeck</span>
+                    <span class="logo-subtitle">- ESP32 Macro Deck -</span>
+                </a>
+                <button class="nav-toggle" id="nav-toggle" type="button" aria-controls="nav-links" aria-expanded="false" aria-label="Open menu">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                        <line x1="4" y1="7" x2="20" y2="7"></line>
+                        <line x1="4" y1="12" x2="20" y2="12"></line>
+                        <line x1="4" y1="17" x2="20" y2="17"></line>
+                    </svg>
+                </button>
+                <div class="nav-links" id="nav-links">
+                    <a href="#top">Home</a>
+                    <a href="#features">Features</a>
+                    <a href="#setup">Setup</a>
+                    <a href="#download">Download</a>
+                    <a href="#pricing">Pricing</a>
+                    <a href="#faq">FAQ</a>
+                    <a href="https://github.com/mostafa-elwakil/NexusDeck">GitHub</a>
+                    <a class="btn btn-soft nav-cta" href="#download">Download</a>
+                </div>
             </div>
-        </div>
-    </nav>
+        </nav>
+    </header>
 
-    <header class="hero" id="top">
+    <section class="hero" id="top">
+        <div class="orb orb-sage" aria-hidden="true"></div>
+        <div class="orb orb-terracotta" aria-hidden="true"></div>
         <div class="container hero-grid">
-            <div class="reveal">
-                <h1>Turn a <span class="accent">$10 ESP32 screen</span> into your own Stream&nbsp;Deck</h1>
+            <div class="hero-copy reveal">
+                <p class="section-kicker">DIY Macro Control Deck</p>
+                <h1>One small screen.<br>Your whole desk,<br>within reach.</h1>
                 <p class="subline">
-                    NexusDeck turns the ESP32-2432S028R "Cheap Yellow Display" into an 8×4 macro deck
+                    NexusDeck turns the ESP32-2432S028R "Cheap Yellow Display" into a 4×3 macro deck
                     with live widgets and an 8×8 LED matrix — synced by a free companion server over
                     your own LAN or directly over Bluetooth LE as <strong>NaxusKey</strong>. No cloud,
                     no subscriptions, fully open source.
                 </p>
                 <div class="hero-ctas">
                     <a class="btn btn-primary" href="https://github.com/mostafa-elwakil/NexusDeck/releases/latest/download/NexusDeck-Setup-latest-windows-x64.exe" data-download="installer">Download for Windows</a>
-                    <a class="btn btn-secondary" href="https://github.com/mostafa-elwakil/NexusDeck/releases/latest/download/firmware-esp32-2432S028-latest.bin" data-download="firmware">ESP32 firmware</a>
+                    <a class="btn btn-glass" href="https://github.com/mostafa-elwakil/NexusDeck/releases/latest/download/firmware-esp32-2432S028-latest.bin" data-download="firmware">ESP32 firmware</a>
                 </div>
                 <div class="hero-badges">
                     <span>✓ Free core &amp; open source</span>
                     <span>✓ Wi-Fi or Bluetooth LE</span>
-                    <span>✓ 100% offline</span>
+                    <span>✓ Offline-first on your LAN</span>
                     <span>✓ Windows + Linux server</span>
                 </div>
             </div>
 
-            <div class="device reveal" role="img" aria-label="Mock NexusDeck device showing an 8x4 grid of macro buttons">
-                <div class="device-screen">
-                    <div class="device-status">
-                        <span><span class="dot" aria-hidden="true"></span>https://nexusdeck/</span>
-                        <span id="mock-clock">12:45</span>
-                    </div>
-                    <div class="key-grid" aria-hidden="true">
-                        <div class="key">🎧</div><div class="key">▶️</div><div class="key">⏸️</div><div class="key">⏭️</div>
-                        <div class="key">🖥️</div><div class="key">🌐</div><div class="key">📁</div><div class="key">⚙️</div>
-                        <div class="key">🎬</div><div class="key active">🔴</div><div class="key">📷</div><div class="key">🎙️</div>
-                        <div class="key">📅</div><div class="key active">⏱️</div><div class="key">🍅</div><div class="key">🕌</div>
-                        <div class="key">💡</div><div class="key">🌈</div><div class="key">🔥</div><div class="key">✨</div>
-                        <div class="key">🔇</div><div class="key">🔊</div><div class="key">⬅️</div><div class="key">➡️</div>
-                        <div class="key">✅</div><div class="key">❌</div><div class="key">📨</div><div class="key">🔍</div>
-                        <div class="key">🎵</div><div class="key">⭐</div><div class="key active">🍕</div><div class="key">🛠️</div>
-                    </div>
-                    <div class="device-leds" aria-hidden="true">
-                        <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
-                    </div>
+            <div class="hero-visual reveal">
+                <div class="arch-frame arch-frame-large">
+                    <img src="assets/img/hero-device.png" alt="Real NexusDeck light-theme interface showing a 4×3 grid of macro buttons including VS Code, Terminal, Joplin, GitHub, Home Assistant, Switch 1 and Screenshot." width="900" height="1035" loading="eager">
+                </div>
+                <div class="floating-note glass-panel">
+                    <span class="status-dot" aria-hidden="true"></span>
+                    <span>NaxusKey · Bluetooth LE<small>Connected — Wi-Fi radio off</small></span>
                 </div>
             </div>
         </div>
-    </header>
+    </section>
 
     <main>
-        <section class="section alt" id="features">
+        <section class="section" id="about">
+            <div class="container about-grid">
+                <div class="about-media reveal">
+                    <div class="arch-frame arch-frame-medium">
+                        <img src="assets/img/studio-edit.png" alt="Real NexusDeck Studio dark interface with the Profiles panel, 12-button deck preview and the key Inspector open on VS Code." width="984" height="924" loading="lazy">
+                    </div>
+                    <div class="story-card glass-panel">
+                        <strong>Studio</strong> · press <kbd>Ctrl</kbd>+<kbd>E</kbd><br>
+                        <span>5 profiles · 12 buttons · live sync</span>
+                    </div>
+                </div>
+                <div class="about-copy reveal">
+                    <p class="section-kicker">The NexusDeck story</p>
+                    <h2>A tiny touchscreen that runs your whole desk.</h2>
+                    <p>
+                        NexusDeck is three simple pieces working together: a 2.8-inch ESP32 touchscreen
+                        with 12 tactile keys, a free companion server on your computer that executes
+                        every action, and a web Studio where you design the whole deck. Change a button
+                        and it lands on the device in about a second — no cables, no cloud.
+                    </p>
+                    <div class="quiet-details">
+                        <article class="quiet-detail">
+                            <span>01</span>
+                            <h3>Design in Studio</h3>
+                            <p>Pick icons, colors, labels and actions for the 4×3 grid — then merge adjacent cells into larger 2×1, 2×2 or taller buttons whenever one key needs more room.</p>
+                        </article>
+                        <article class="quiet-detail">
+                            <span>02</span>
+                            <h3>Control everything</h3>
+                            <p>Apps, URLs, keyboard shortcuts, macros, OBS scenes, Home Assistant, Spotify, Google Calendar, PC audio and an 8×8 WS2812B LED matrix — all from one tap.</p>
+                        </article>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="section" id="features">
             <div class="container">
-                <h2>Everything on one little screen</h2>
-                <p class="lead">Design your deck in a web Studio, run actions with a tap, and watch live widgets update in real time.</p>
+                <div class="section-head reveal">
+                    <div>
+                        <p class="section-kicker">What it does</p>
+                        <h2>A calmer way to command your computer.</h2>
+                    </div>
+                    <p class="lead">Design your deck in a web Studio, run actions with a tap, and watch live widgets update in real time on the device screen.</p>
+                </div>
+
                 <div class="features-grid">
                     <article class="feature-card reveal">
-                        <span class="icon" aria-hidden="true">🎨</span>
+                        <span class="feature-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.6"></rect><rect x="14" y="3" width="7" height="7" rx="1.6"></rect><rect x="3" y="14" width="7" height="7" rx="1.6"></rect><rect x="14" y="14" width="7" height="7" rx="1.6"></rect></svg>
+                        </span>
+                        <span class="tag-pill">Design</span>
                         <h3>Custom buttons in the web Studio</h3>
                         <p>Design icons, colors, labels and actions for the 4×3 grid — and merge adjacent cells into larger 2×1, 2×2 or taller buttons when one key needs more room.</p>
+                        <a class="card-cta" href="#setup">See how it works</a>
                     </article>
+
                     <article class="feature-card reveal">
-                        <span class="icon" aria-hidden="true">🔊</span>
-                        <h3>PC audio control</h3>
-                        <p>Master volume, mute and output-device switching in Studio → System → Audio, plus dedicated deck buttons and macro steps. Works with Windows Core Audio and Linux PulseAudio/PipeWire/ALSA.</p>
+                        <span class="feature-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"></line><circle cx="9" cy="7" r="2.2"></circle><line x1="4" y1="17" x2="20" y2="17"></line><circle cx="15" cy="17" r="2.2"></circle></svg>
+                        </span>
+                        <span class="tag-pill">Control</span>
+                        <h3>PC actions &amp; audio control</h3>
+                        <p>Launch apps, open URLs in the browser you choose, run commands and multi-step macros. Master volume, mute and output switching live in Studio → System → Audio; an app that is already open comes to the front instead of launching again.</p>
+                        <a class="card-cta" href="#setup">See how it works</a>
                     </article>
+
                     <article class="feature-card reveal">
-                        <span class="icon" aria-hidden="true">⏰</span>
-                        <h3>Live widgets</h3>
-                        <p>Clock, prayer times, Pomodoro, timer and stopwatch — updating live on the device screen.</p>
+                        <span class="feature-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"></circle><polyline points="12 7.5 12 12 15.5 14"></polyline></svg>
+                        </span>
+                        <span class="tag-pill">Widgets</span>
+                        <h3>Live widgets that update in real time</h3>
+                        <p>Clock, prayer times, Pomodoro, timer and stopwatch stay live on the device screen — plus rich rendered pages with Arabic support and full RTL layout.</p>
+                        <a class="card-cta" href="#setup">See how it works</a>
                     </article>
+
                     <article class="feature-card reveal">
-                        <span class="icon" aria-hidden="true">🖥️</span>
-                        <h3>PC actions</h3>
-                        <p>Launch apps, open URLs in the browser you choose (or the default one), run commands and fire macros on your computer straight from the deck. If an app is already open, its window comes to the front instead of opening a second copy.</p>
+                        <span class="feature-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.2"></circle><path d="M7.8 7.8a6 6 0 0 0 0 8.4"></path><path d="M16.2 7.8a6 6 0 0 1 0 8.4"></path><path d="M4.9 4.9a10 10 0 0 0 0 14.2"></path><path d="M19.1 4.9a10 10 0 0 1 0 14.2"></path></svg>
+                        </span>
+                        <span class="tag-pill">Streaming</span>
+                        <h3>OBS, Spotify &amp; Google Calendar</h3>
+                        <p>Start or stop a stream, mute the mic and switch scenes, check your next calendar event and control Spotify playback — without touching your phone.</p>
+                        <a class="card-cta" href="#setup">See how it works</a>
                     </article>
+
                     <article class="feature-card reveal">
-                        <span class="icon" aria-hidden="true">🎬</span>
-                        <h3>OBS control</h3>
-                        <p>Start/stop streaming, mute the mic, switch scenes — touch-friendly controls for streamers.</p>
-                    </article>
-                    <article class="feature-card reveal">
-                        <span class="icon" aria-hidden="true">🎵</span>
-                        <h3>Spotify + Google Calendar</h3>
-                        <p>See your next event and control playback (play, skip, volume) without touching your phone.</p>
-                    </article>
-                    <article class="feature-card reveal">
-                        <span class="icon" aria-hidden="true">💡</span>
-                        <h3>WS2812B LED matrix</h3>
-                        <p>An 8×8 matrix (GPIO22) with WLED-style presets: rainbow, fire, comet, twinkle, confetti, marquee, gradient, chase and breathe.</p>
-                    </article>
-                    <article class="feature-card reveal">
-                        <span class="icon" aria-hidden="true">📶</span>
+                        <span class="feature-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="7 7 17 17 12 22 12 2 17 7 7 17"></polyline></svg>
+                        </span>
+                        <span class="tag-pill">Connectivity</span>
                         <h3>Wi-Fi or Bluetooth LE (NaxusKey)</h3>
-                        <p>Connect over your LAN or directly over Bluetooth LE as <strong>NaxusKey</strong> — no pairing, no router. Bluetooth can keep Wi-Fi as a backup, or run <strong>Bluetooth only</strong> with the Wi-Fi radio turned off.</p>
+                        <p>Connect over your LAN or directly over Bluetooth LE as NaxusKey — no pairing, no router. Keep Wi-Fi as an automatic backup, or choose Bluetooth only and turn the Wi-Fi radio off completely.</p>
+                        <a class="card-cta" href="#setup">See how it works</a>
                     </article>
+
                     <article class="feature-card reveal">
-                        <span class="icon" aria-hidden="true">⬆️</span>
-                        <h3>Built-in update checks</h3>
-                        <p>The companion checks GitHub Releases automatically on startup and every 6 hours. A toolbar <strong>Update</strong> button appears when a newer version exists, with a manual check and download in System → Updates.</p>
+                        <span class="feature-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.4-3 8-7 10-4-2-7-5.6-7-10V6l7-3z"></path><polyline points="9 12 11.2 14.2 15.2 10"></polyline></svg>
+                        </span>
+                        <span class="tag-pill">Privacy</span>
+                        <h3>Offline-first, right on your LAN</h3>
+                        <p>Served over HTTPS at <strong>https://nexusdeck/</strong> from your local companion server. Your data never leaves your network — no accounts, no telemetry.</p>
+                        <a class="card-cta" href="#setup">See how it works</a>
                     </article>
-                    <article class="feature-card reveal">
-                        <span class="icon" aria-hidden="true">🔒</span>
-                        <h3>Offline-first, on your LAN</h3>
-                        <p>Served over HTTPS at <strong>https://nexusdeck/</strong> from your local companion server. Your data never leaves your network.</p>
-                    </article>
-                    <article class="feature-card reveal">
-                        <span class="icon" aria-hidden="true">🌍</span>
-                        <h3>Arabic + English UI</h3>
-                        <p>The Studio editor works in both English and Arabic, with full RTL support.</p>
-                    </article>
+                </div>
+            </div>
+        </section>
+
+        <section class="section surface" id="details">
+            <div class="container amenities-grid">
+                <div class="amenities-copy reveal">
+                    <p class="section-kicker">Thoughtful details</p>
+                    <h2>Every detail is built to keep your desk in flow.</h2>
+                    <div class="amenity-rows">
+                        <article class="amenity-row">
+                            <span class="amenity-dot" aria-hidden="true"></span>
+                            <div>
+                                <h3>WS2812B LED matrix</h3>
+                                <p>An 8×8 matrix on GPIO22 with WLED-style presets: rainbow, fire, comet, twinkle, confetti, marquee, gradient, chase and breathe.</p>
+                            </div>
+                        </article>
+                        <article class="amenity-row">
+                            <span class="amenity-dot" aria-hidden="true"></span>
+                            <div>
+                                <h3>Arabic + English UI</h3>
+                                <p>The Studio editor works in both languages with full RTL support, and rich rendered pages can present Arabic script beautifully.</p>
+                            </div>
+                        </article>
+                        <article class="amenity-row">
+                            <span class="amenity-dot" aria-hidden="true"></span>
+                            <div>
+                                <h3>Built-in update checks</h3>
+                                <p>The companion checks GitHub Releases on startup and every 6 hours. An Update button appears when a newer version exists, with a manual check in System → Updates.</p>
+                            </div>
+                        </article>
+                        <article class="amenity-row">
+                            <span class="amenity-dot" aria-hidden="true"></span>
+                            <div>
+                                <h3>Browser choice &amp; app focus</h3>
+                                <p>Open URLs in the browser you pick (or the default one), and bring an already-running app to the front instead of opening a second copy.</p>
+                            </div>
+                        </article>
+                    </div>
+                </div>
+                <div class="amenity-image-wrap reveal">
+                    <img src="assets/img/system-panel.png" alt="Real NexusDeck System panel showing Audio controls, automatic Updates with v2.4.17, and Deck connection set to Bluetooth only with Wi-Fi radio off." width="792" height="1020" loading="lazy">
                 </div>
             </div>
         </section>
 
         <section class="section" id="setup">
             <div class="container">
-                <h2>How it works</h2>
-                <p class="lead">Three steps from parts to a working macro deck.</p>
-                <div class="steps">
-                    <article class="step reveal">
+                <div class="section-head reveal">
+                    <div>
+                        <p class="section-kicker">Getting started</p>
+                        <h2>Three steps from parts to a working macro deck.</h2>
+                    </div>
+                    <p class="lead">No account, no cloud setup, no sketchy drivers. Flash the board, start the companion, open the Studio.</p>
+                </div>
+                <div class="steps-grid">
+                    <article class="step-card reveal">
+                        <p class="step-number">01</p>
                         <h3>Flash the ESP32</h3>
-                        <p>Get the firmware using the download button above and flash it to an ESP32-2432S028R (2.8" touch) "Cheap Yellow Display". Choose Wi-Fi or Bluetooth-only mode at first boot.</p>
+                        <p>Get the firmware using the download button above and flash it to an ESP32-2432S028R (2.8" touch) "Cheap Yellow Display". Choose Wi-Fi or Bluetooth-only mode right at first boot.</p>
                     </article>
-                    <article class="step reveal">
+                    <article class="step-card reveal">
+                        <p class="step-number">02</p>
                         <h3>Install the companion</h3>
-                        <p>Run the signed Windows installer or the Linux script. It runs a free local server that keeps everything in sync — over Wi-Fi or Bluetooth LE as <strong>NaxusKey</strong>.</p>
+                        <p>Run the Windows installer or the Linux script. It starts a free local server that keeps everything in sync — over Wi-Fi or Bluetooth LE as <strong>NaxusKey</strong>.</p>
                     </article>
-                    <article class="step reveal">
-                        <h3>Open https://nexusdeck/ and drag buttons</h3>
+                    <article class="step-card reveal">
+                        <p class="step-number">03</p>
+                        <h3>Open <code>https://nexusdeck/</code> and drag buttons</h3>
                         <p>Design your deck in the web Studio: place buttons on the 4×3 grid, pick actions (or merge cells into larger buttons), save — it's on the device instantly.</p>
                     </article>
                 </div>
             </div>
         </section>
 
-        <section class="section alt" id="download">
+        <section class="section surface" id="download">
             <div class="container">
-                <h2>Download</h2>
-                <p class="lead">Every button downloads the latest build directly — no account, no telemetry, no trip to GitHub.</p>
+                <div class="section-head reveal">
+                    <div>
+                        <p class="section-kicker">Download</p>
+                        <h2>Free, open source, no account needed.</h2>
+                    </div>
+                    <p class="lead">Every button downloads the latest build directly — no account, no telemetry, no trip to GitHub.</p>
+                </div>
                 <div class="downloads-grid">
                     <article class="download-card reveal">
-                        <h3>🪟 Windows x64 installer</h3>
-                        <p>Recommended. Signed installer that maps and trusts <strong>https://nexusdeck/</strong> (one UAC prompt), with optional start-at-logon.</p>
+                        <span class="tag-pill">Recommended</span>
+                        <h3>Windows x64 installer</h3>
+                        <p>Signed installer that maps and trusts <strong>https://nexusdeck/</strong> (one UAC prompt), with optional start-at-logon.</p>
                         <a class="btn btn-primary" href="https://github.com/mostafa-elwakil/NexusDeck/releases/latest/download/NexusDeck-Setup-latest-windows-x64.exe" data-download="installer">Windows installer</a>
                     </article>
                     <article class="download-card reveal">
-                        <h3>📟 ESP32 firmware</h3>
-                        <p>Firmware binary for the ESP32-2432S028R (2.8" CYD). Flash it, connect to your Wi-Fi, done.</p>
-                        <a class="btn btn-secondary" href="https://github.com/mostafa-elwakil/NexusDeck/releases/latest/download/firmware-esp32-2432S028-latest.bin" data-download="firmware">Firmware .bin</a>
+                        <span class="tag-pill">ESP32</span>
+                        <h3>ESP32 firmware</h3>
+                        <p>Firmware binary for the ESP32-2432S028R (2.8" CYD). Flash it, connect over Wi-Fi or Bluetooth, done.</p>
+                        <a class="btn btn-glass" href="https://github.com/mostafa-elwakil/NexusDeck/releases/latest/download/firmware-esp32-2432S028-latest.bin" data-download="firmware">Firmware .bin</a>
                     </article>
                     <article class="download-card reveal">
-                        <h3>🐧 Linux x64 companion</h3>
+                        <span class="tag-pill">Linux</span>
+                        <h3>Linux x64 companion</h3>
                         <p>Tarball with the server binary and <code>install.sh</code> — installs a systemd user service; run <code>./install.sh --uninstall</code> to remove it later.</p>
-                        <a class="btn btn-secondary" href="https://github.com/mostafa-elwakil/NexusDeck/releases/latest/download/NexusDeck-latest-linux-x64.tar.gz" data-download="linux">Linux .tar.gz</a>
+                        <a class="btn btn-glass" href="https://github.com/mostafa-elwakil/NexusDeck/releases/latest/download/NexusDeck-latest-linux-x64.tar.gz" data-download="linux">Linux .tar.gz</a>
                     </article>
                 </div>
+                <p class="checksum-note reveal">
+                    <span aria-hidden="true">✓</span>
+                    <span>SHA-256 checksums are published with every release, and CI verifies them before publishing. Verify the file before running — see <a href="https://github.com/mostafa-elwakil/NexusDeck/releases">GitHub Releases</a> for the latest <code>.sha256</code> files.</span>
+                </p>
                 <p class="free-note">Everything above is free, open source, and needs no account. Want extras or a ready-built deck? See <a href="#pricing">pricing</a> below.</p>
             </div>
         </section>
@@ -190,15 +303,20 @@
              are live. See website/README.md. -->
         <section class="section" id="pricing">
             <div class="container">
-                <h2>Pricing</h2>
-                <p class="lead">The core is free forever. One-time payments only — no subscriptions, no accounts.</p>
+                <div class="section-head reveal">
+                    <div>
+                        <p class="section-kicker">Pricing</p>
+                        <h2>The core is free forever.</h2>
+                    </div>
+                    <p class="lead">One-time payments only — no subscriptions, no accounts.</p>
+                </div>
                 <div class="pricing-grid">
                     <article class="plan reveal">
                         <h3>Free</h3>
                         <p class="price">$0</p>
                         <p class="plan-desc">Everything you need to build your deck from parts.</p>
                         <ul class="plan-list">
-                            <li>✓ Full web Studio — all 32 keys</li>
+                            <li>✓ Full web Studio — every button &amp; layout</li>
                             <li>✓ Live widgets: clock, prayer times, Pomodoro, timer</li>
                             <li>✓ PC actions, OBS control, Spotify &amp; Calendar</li>
                             <li>✓ Wi-Fi or Bluetooth LE (NaxusKey) transport</li>
@@ -207,7 +325,7 @@
                             <li>✓ Windows + Linux companion server</li>
                             <li>✓ Community support on GitHub</li>
                         </ul>
-                        <a class="btn btn-secondary" href="#download">Download free</a>
+                        <a class="btn btn-glass" href="#download">Download free</a>
                     </article>
                     <article class="plan featured reveal">
                         <span class="plan-badge">Most popular</span>
@@ -234,16 +352,21 @@
                             <li>✓ Flashed &amp; tested — works out of the box</li>
                             <li>✓ USB cable included</li>
                         </ul>
-                        <a class="btn btn-secondary" href="https://mostafaelwakil.gumroad.com/l/nexusdeck-device">Order on Gumroad</a>
+                        <a class="btn btn-glass" href="https://mostafaelwakil.gumroad.com/l/nexusdeck-device">Order on Gumroad</a>
                     </article>
                 </div>
             </div>
         </section>
 
-        <section class="section" id="faq">
+        <section class="section surface" id="faq">
             <div class="container">
-                <h2>FAQ</h2>
-                <p class="lead">Quick answers to the usual questions.</p>
+                <div class="section-head reveal">
+                    <div>
+                        <p class="section-kicker">Questions</p>
+                        <h2>Quick answers to the usual questions.</h2>
+                    </div>
+                    <p class="lead">Everything you might want to know before flashing your first ESP32.</p>
+                </div>
                 <div class="faq">
                     <details class="reveal" open>
                         <summary>Do I need the internet?</summary>
@@ -286,18 +409,65 @@
                 </div>
             </div>
         </section>
+
+        <section class="section cta-section" id="get-started">
+            <div class="container cta-grid">
+                <div class="cta-copy reveal">
+                    <p class="section-kicker">Start building</p>
+                    <h2>Begin with one simple download.</h2>
+                    <p>Tell your ESP32 what to do, install the companion, and design your first profile in minutes. Free and open source with Windows + Linux support.</p>
+                    <div class="cta-notes">
+                        <span class="cta-note"><span class="status-dot" aria-hidden="true"></span> Windows + Linux</span>
+                        <span class="cta-note"><span class="status-dot" aria-hidden="true"></span> Free core on GitHub</span>
+                    </div>
+                </div>
+                <div class="cta-card glass-panel reveal">
+                    <span class="release-label">Latest release</span>
+                    <p class="release-version">v2.4.17</p>
+                    <p class="release-meta">Windows x64 · Linux x64 · ESP32 firmware — SHA-256 checksums included.</p>
+                    <div class="cta-card-actions">
+                        <a class="btn btn-primary" href="https://github.com/mostafa-elwakil/NexusDeck/releases/latest/download/NexusDeck-Setup-latest-windows-x64.exe" data-download="installer">Download for Windows</a>
+                        <a class="btn btn-glass" href="https://github.com/mostafa-elwakil/NexusDeck">View on GitHub</a>
+                    </div>
+                </div>
+            </div>
+        </section>
     </main>
 
     <footer class="footer">
         <div class="container">
-            <div class="footer-links">
-                <a href="https://github.com/mostafa-elwakil/NexusDeck">GitHub</a>
-                <a href="#download">Download</a>
-                <a href="#pricing">Pricing</a>
-                <a href="#faq">FAQ</a>
+            <div class="footer-grid">
+                <div class="footer-brand">
+                    <a class="logo" href="#top" aria-label="NexusDeck home">
+                        <span class="logo-title">NexusDeck</span>
+                        <span class="logo-subtitle">- ESP32 Macro Deck -</span>
+                    </a>
+                    <p>A tiny touchscreen macro deck with live widgets, PC actions and an 8×8 LED matrix. Open source, offline-first, built for tinkerers.</p>
+                </div>
+                <div>
+                    <h4 class="footer-title">Explore</h4>
+                    <ul class="footer-list">
+                        <li><a href="#features">Features</a></li>
+                        <li><a href="#setup">Setup</a></li>
+                        <li><a href="#download">Download</a></li>
+                        <li><a href="#pricing">Pricing</a></li>
+                        <li><a href="#faq">FAQ</a></li>
+                    </ul>
+                </div>
+                <div>
+                    <h4 class="footer-title">Project</h4>
+                    <ul class="footer-list">
+                        <li><a href="https://github.com/mostafa-elwakil/NexusDeck">GitHub repository</a></li>
+                        <li><a href="https://github.com/mostafa-elwakil/NexusDeck/releases">Releases &amp; checksums</a></li>
+                        <li>Publisher: <strong>Mostafa Elwakil</strong></li>
+                        <li>Built with ❤ for tinkerers</li>
+                    </ul>
+                </div>
             </div>
-            <p>Publisher: <strong>Mostafa Elwakil</strong></p>
-            <p>Built with ❤ for tinkerers</p>
+            <div class="footer-bottom">
+                <span>© 2026 NexusDeck · Free and open source</span>
+                <span>Designed for clarity, calm and one-touch control.</span>
+            </div>
             <p class="small-print">ESP32 and Stream Deck are trademarks of their respective owners. NexusDeck is an independent open-source project and is not affiliated with or endorsed by either.</p>
         </div>
     </footer>
