@@ -132,7 +132,7 @@ body.theme-light .studio-toolbar,
 body.theme-light .inspector-panel,
 body.theme-light .profiles-panel,
 body.theme-light .action-history-panel,
-body.theme-light .system-panel,
+body.theme-light .settings-dialog,
 body.theme-light .status-pill {
     background: rgba(255, 255, 255, 0.9);
     color: #182d42;
@@ -153,6 +153,12 @@ body.theme-light .inspector-content textarea {
 
 body.theme-light .toolbar-btn:hover {
     background: #e5edf5;
+}
+
+body.theme-light .btn-secondary.is-active {
+    background: linear-gradient(135deg, var(--accent) 0%, #3a6fe0 100%);
+    border-color: transparent;
+    color: #ffffff;
 }
 
 body.theme-light .profile-item {
@@ -893,31 +899,177 @@ body.history-open .action-history-panel {
     margin-top: 2px;
 }
 
-.system-panel {
-    position: fixed;
-    top: 76px;
-    right: 16px;
-    width: 300px;
-    max-height: calc(100vh - 100px);
-    overflow-y: auto;
-    background: rgba(16, 19, 26, 0.88);
-    backdrop-filter: blur(22px);
-    border: 1px solid var(--line);
-    border-radius: 18px;
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
-    display: none;
-    z-index: 1003;
-    padding: 16px;
+/* Settings live in their own dedicated modal, not in a toolbar popover. */
+.toolbar-settings-section {
+    margin-left: 2px;
+    padding-left: 12px;
+    border-left: 1px solid var(--line);
 }
 
-body.system-open .system-panel {
+.settings-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 1100;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 28px;
+}
+
+body.settings-open .settings-modal {
+    display: flex;
+}
+
+.settings-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(5, 8, 14, 0.62);
+    backdrop-filter: blur(8px);
+}
+
+.settings-dialog {
+    position: relative;
+    width: min(900px, 100%);
+    height: min(660px, calc(100vh - 56px));
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: rgba(16, 19, 26, 0.95);
+    backdrop-filter: blur(22px);
+    border: 1px solid var(--line);
+    border-radius: 22px;
+    box-shadow: 0 32px 90px rgba(0, 0, 0, 0.5);
+    animation: settings-pop 0.18s ease;
+}
+
+@keyframes settings-pop {
+    from { opacity: 0; transform: translateY(8px) scale(0.99); }
+    to { opacity: 1; transform: none; }
+}
+
+.settings-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 18px 22px 14px;
+    border-bottom: 1px solid var(--line);
+}
+
+.settings-header h2 {
+    font-size: 20px;
+    font-weight: 600;
+}
+
+.settings-body {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 196px minmax(0, 1fr);
+}
+
+.settings-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 14px 12px;
+    border-right: 1px solid var(--line);
+    overflow-y: auto;
+}
+
+.settings-tab {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--muted);
+    font-family: inherit;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.settings-tab:hover {
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--ink);
+}
+
+.settings-tab.is-active {
+    background: rgba(79, 140, 255, 0.16);
+    border-color: rgba(79, 140, 255, 0.4);
+    color: var(--ink);
+    font-weight: 600;
+}
+
+.settings-tab-icon {
+    width: 18px;
+    text-align: center;
+    font-size: 14px;
+    line-height: 1;
+}
+
+.settings-content {
+    min-width: 0;
+    overflow-y: auto;
+    padding: 18px 22px 24px;
+}
+
+.settings-section {
+    display: none;
+}
+
+.settings-section.is-active {
     display: block;
+}
+
+.settings-section-head {
+    margin-bottom: 10px;
+}
+
+.settings-section-head h3 {
+    font-size: 16px;
+    font-weight: 600;
+}
+
+.settings-section-head p {
+    margin-top: 3px;
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.45;
+}
+
+.settings-section .system-row:first-of-type {
+    margin-top: 4px;
+}
+
+body.theme-light .settings-tab:hover {
+    background: rgba(24, 45, 66, 0.06);
+}
+
+body.theme-light .settings-tab.is-active {
+    background: rgba(0, 116, 217, 0.12);
+    border-color: rgba(0, 116, 217, 0.35);
+}
+
+body.theme-light .settings-dialog .form-control {
+    background: #f4f7fa;
+    color: #182d42;
+    border-color: rgba(24, 45, 66, 0.16);
+}
+
+body.theme-light .settings-backdrop {
+    background: rgba(44, 62, 80, 0.35);
 }
 
 .light-panel {
     position: fixed;
     top: 76px;
-    right: 332px;
+    right: 16px;
     width: 280px;
     max-height: calc(100vh - 100px);
     overflow-y: auto;
@@ -941,6 +1093,29 @@ body.theme-light .light-panel {
 
 @media (max-width: 900px) {
     .light-panel { right: 16px; top: 140px; }
+}
+
+@media (max-width: 700px) {
+    .settings-modal { padding: 12px; }
+    .settings-dialog { height: calc(100vh - 24px); }
+    .settings-body {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto minmax(0, 1fr);
+    }
+    .settings-nav {
+        flex-direction: row;
+        gap: 4px;
+        padding: 8px 12px;
+        border-right: none;
+        border-bottom: 1px solid var(--line);
+        overflow-x: auto;
+    }
+    .settings-tab {
+        width: auto;
+        white-space: nowrap;
+        padding: 8px 10px;
+    }
+    .settings-content { padding: 14px 16px 20px; }
 }
 
 .system-row {
@@ -1027,19 +1202,25 @@ body.theme-light .light-panel {
 
 .inspector-content::-webkit-scrollbar,
 .profiles-list::-webkit-scrollbar,
-.panel-content::-webkit-scrollbar {
+.panel-content::-webkit-scrollbar,
+.settings-content::-webkit-scrollbar,
+.settings-nav::-webkit-scrollbar {
     width: 8px;
 }
 
 .inspector-content::-webkit-scrollbar-track,
 .profiles-list::-webkit-scrollbar-track,
-.panel-content::-webkit-scrollbar-track {
+.panel-content::-webkit-scrollbar-track,
+.settings-content::-webkit-scrollbar-track,
+.settings-nav::-webkit-scrollbar-track {
     background: transparent;
 }
 
 .inspector-content::-webkit-scrollbar-thumb,
 .profiles-list::-webkit-scrollbar-thumb,
-.panel-content::-webkit-scrollbar-thumb {
+.panel-content::-webkit-scrollbar-thumb,
+.settings-content::-webkit-scrollbar-thumb,
+.settings-nav::-webkit-scrollbar-thumb {
     background: rgba(141, 151, 171, 0.45);
     border-radius: 4px;
 }

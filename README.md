@@ -15,10 +15,10 @@ A network-connected macro control deck built around the ESP32-2432S028 CYD displ
 - **Profile switching from the ESP32** — a `Switch Profile` button cycles through all profiles (or jumps to a named one) and both screens update instantly
 - **Background color control** — per-profile background synced from the web, overridable from the ESP32 setup portal color picker
 - **Windows actions** — open URLs (in the system default browser or a browser you choose per button) and apps/commands, keyboard shortcuts (Ctrl/Alt/Shift/Win combos, function/media keys), **multi-step macros with pauses** (built in the Studio step editor, executed server-side so ESP32 buttons can run them), **Home Assistant device control** (lights, switches, scripts, scenes… via REST API), OBS Studio control (WebSocket), Docker, ping/HTTP checks, custom scripts. If an app is already running, its window is restored and brought to the front instead of launching a second copy
-- **PC audio control (Windows + Linux)** — master volume slider, mute toggle and output-device selector in **Studio → ⚙ System → Audio**, plus deck actions **Audio Volume** (up/down/set/mute/unmute/toggle) and **Audio Output Device** (next/previous/set) usable from buttons, macros, browser simulator and the ESP32. Windows uses Core Audio (`pycaw`/`comtypes`); Linux uses `pactl` (PulseAudio/PipeWire), `wpctl` (PipeWire) or `amixer` (ALSA fallback for volume/mute)
+- **PC audio control (Windows + Linux)** — master volume slider, mute toggle and output-device selector in **⚙ Settings → Audio**, plus deck actions **Audio Volume** (up/down/set/mute/unmute/toggle) and **Audio Output Device** (next/previous/set) usable from buttons, macros, browser simulator and the ESP32. Windows uses Core Audio (`pycaw`/`comtypes`); Linux uses `pactl` (PulseAudio/PipeWire), `wpctl` (PipeWire) or `amixer` (ALSA fallback for volume/mute)
 - **Wi-Fi or Bluetooth LE transport** — the deck reaches the companion over your LAN (Wi-Fi) or directly over Bluetooth LE as **`NaxusKey`** (no pairing needed). Bluetooth can run as the primary link with a warm Wi-Fi backup, or as **Bluetooth only (Wi-Fi off)** which turns the ESP32's Wi-Fi radio off completely
 - **Native desktop app + Studio editor** — NexusDeck opens in its own desktop window (WebView2 on Windows, no browser tab or address bar) with the full deck UI, live widgets, Studio profile editor and system panels; every Apply syncs to the server and the ESP32. The same UI is still served at `https://nexusdeck/` for optional browser access
-- **Built-in update check** — the companion itself checks GitHub Releases on startup and every 6 hours; when a newer version exists, the toolbar shows an **Update** button and **⚙ System → Updates** offers **Check now** plus a download link
+- **Built-in update check** — the companion itself checks GitHub Releases on startup and every 6 hours; when a newer version exists, the toolbar shows an **Update** button and **⚙ Settings → General → Updates** offers **Check now** plus a download link
 - **Hardened companion server** — rate limiting, CORS restricted to localhost, input validation, command-injection protection
 
 ## Project Structure
@@ -79,7 +79,7 @@ sha256sum -c firmware-esp32-2432S028-latest.bin.sha256
 
 ### Run in background (autostart at login)
 
-Click the **⚙ System** button in the app toolbar and turn on **Run in background**:
+Click the **⚙ Settings** button in the app toolbar and turn on **Run in background**:
 - **Windows**: creates a Startup-folder shortcut (per-user, no admin) that launches minimized — no console popup at logon. Turn it off to remove it.
 - **Linux**: installs a `--user` systemd service. Turn it off to remove it.
 - The **Updates** row shows the running version and checks GitHub Releases automatically (on startup and every 6 hours); **Check now** forces an immediate check and **Download update** opens the installer when a newer release exists. The toolbar also shows an **Update** button whenever a newer version is available.
@@ -88,7 +88,7 @@ Click the **⚙ System** button in the app toolbar and turn on **Run in backgrou
 
 > **Windows note:** the `.exe` is unsigned, so SmartScreen may show an "Unknown publisher" prompt on first run — click *More info → Run anyway*. Since v2.4.17 the installer stores the payload uncompressed (the companion exe is already compressed by PyInstaller), which avoids the nested-compression pattern that made Kaspersky flag v2.4.16 as `Trojan.Win64.Agent` even though the companion exe itself scanned clean. If another engine still flags it, verify its SHA-256 above, then add an exclusion or report it as a false positive instead of disinfecting — the portable zip is always a clean fallback. The installer also auto-closes a running instance before updating.
 >
-> The installed/portable `.exe` shows **no console window at all** — launching it opens the NexusDeck desktop window, and closing that window leaves the companion running silently in the background. Server logs go to `companion.log` in the state folder above. To stop it: app **⚙ System → Quit**, Task Manager (`NexusDeckCompanion.exe`), or `taskkill /IM NexusDeckCompanion.exe /F`. Start-at-logon passes `--minimized` so no window pops up at login.
+> The installed/portable `.exe` shows **no console window at all** — launching it opens the NexusDeck desktop window, and closing that window leaves the companion running silently in the background. Server logs go to `companion.log` in the state folder above. To stop it: app **⚙ Settings → General → Quit**, Task Manager (`NexusDeckCompanion.exe`), or `taskkill /IM NexusDeckCompanion.exe /F`. Start-at-logon passes `--minimized` so no window pops up at login.
 
 > Every push of a version tag (e.g. `git tag v1.0.0 && git push origin v1.0.0`) builds and publishes these files automatically via GitHub Actions.
 
@@ -330,9 +330,9 @@ newest file wins):
   - `profiles_store.json` — every customized profile by name
   - `companion.log` — server logs (frozen builds)
   - `state_changes.log` — audit trail: every write with time + source
-    (endpoint/IP), so nothing changes silently — see ⚙ System → State
+    (endpoint/IP), so nothing changes silently — see ⚙ Settings → Security & data → State folder & history
   - `backups/` — snapshot before every overwrite (newest 8 per file),
-    restorable from ⚙ System or `POST /api/state/restore`
+    restorable from ⚙ Settings or `POST /api/state/restore`
 - `presets/*.json` — built-in profiles, all fixed to the 4×3 CYD layout
 - Only one server instance runs at a time (a second launch exits with a message)
 
@@ -374,14 +374,14 @@ phone/PC — the API drives your devices, sound comes from them):
 
 1. Go to [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) → create an app.
 2. App settings → add Redirect URI `http://localhost:8765/api/spotify/callback` (match your server port).
-3. In Studio open **⚙ System → Spotify**: paste Client ID + Client secret → **Save** → **Connect** → approve.
+3. Open **⚙ Settings → Integrations → Spotify**: paste Client ID + Client secret → **Save** → **Connect** → approve.
 4. Button actions: **Spotify Control** (Play/Pause/Next/Previous/Toggle/Now Playing).
 
 Tokens stay on this PC only. **Forget** disconnects anytime.
 
 ## Audio Control (Volume + Output Device)
 
-### Studio → ⚙ System → Audio
+### ⚙ Settings → Audio
 Open the **System** panel in the app toolbar to see and control the companion PC's audio:
 - **Volume** slider (0–100%) and **Mute / Unmute** button.
 - **Output** selector listing active playback devices; switching takes effect immediately.
@@ -397,7 +397,7 @@ In Studio, choose action type **Audio Volume** (`volume_up`, `volume_down` with 
 
 ## Google Calendar Setup
 
-Tap a **Calendar** button on the ESP32 to see upcoming events on its screen (or test in the web simulator). Two ways to connect (in Studio: **⚙ System → Google Calendar**):
+Tap a **Calendar** button on the ESP32 to see upcoming events on its screen (or test in the web simulator). Two ways to connect (in **⚙ Settings → Integrations → Google Calendar**):
 
 **Easy (recommended): secret calendar link — no setup.**
 1. Open [Google Calendar](https://calendar.google.com/) → ⚙ Settings → your calendar → **Integrate calendar** → copy the **Secret address in iCal format**.
@@ -417,7 +417,7 @@ Every `/api/*` endpoint (except health check) requires auth:
 - **Same-PC browsers are trusted automatically** (loopback needs nothing).
 - **ESP32 + phones + other LAN devices** must send the pairing token
   (`X-NexusDeck-Token` header). Pair once:
-  1. On the PC open Studio → **⚙ System → LAN Security** → copy the token
+  1. On the PC open **⚙ Settings → Security & data → LAN Security** → copy the token
      (🎲 New token rotates it; same-PC only).
   2. ESP: join **NexusDeck-Setup** WiFi → paste into **API token** → save.
   3. Phones: paste once in the same System section (remembered per browser).

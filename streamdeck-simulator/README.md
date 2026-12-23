@@ -16,7 +16,7 @@ A realistic 3D virtual macro control deck simulator that runs in its own native 
 - **تأثيرات ميكانيكية تفاعلية** / Physical press animations with haptic feedback
 - **أصوات نقر اختيارية** / Optional click sounds using Web Audio API
 - **أزرار مدمجة/ممتدة على عدة خلايا** / Merged/spanning buttons across 2+ adjacent grid cells (width/height in Studio, **Split 1×1** to restore)
-- **تحكم صوت الكمبيوتر** / PC audio control: master volume slider, mute and output device selector in **⚙ System → Audio**, plus **Audio Volume** / **Audio Output Device** button actions and macro steps (Windows Core Audio or Linux `pactl`/`wpctl`/`amixer`)
+- **تحكم صوت الكمبيوتر** / PC audio control: master volume slider, mute and output device selector in **⚙ Settings → Audio**, plus **Audio Volume** / **Audio Output Device** button actions and macro steps (Windows Core Audio or Linux `pactl`/`wpctl`/`amixer`)
 - **دعم أحجام متعددة** / Multiple deck sizes:
   - NexusDeck Mini (3×2 = 6 buttons)
   - CYD NexusDeck (4×3 = 12 buttons)
@@ -66,7 +66,7 @@ A realistic 3D virtual macro control deck simulator that runs in its own native 
 - **إدارة البروفايلات** / Profile management (Create/Load/Save/Delete)
 - **استيراد وتصدير** / Import/Export profiles as JSON
 - **معاينة فورية** / Live preview while editing
-- **فحص التحديثات تلقائياً من GitHub** / Built-in update check against GitHub Releases (toolbar Update button + ⚙ System → Updates with **Check now** / **Download update**)
+- **فحص التحديثات تلقائياً من GitHub** / Built-in update check against GitHub Releases (toolbar Update button + ⚙ Settings → General → Updates with **Check now** / **Download update**)
 
 ---
 
@@ -238,8 +238,8 @@ If the app is already running, its window is brought to the front (restored if m
 }
 ```
 
-السيرفر المساعد نفسه يفحص GitHub عند التشغيل وكل 6 ساعات؛ عند وجود إصدار جديد يظهر زر **Update** في شريط الأدوات، وقسم **⚙ System → Updates** يعرض الإصدار الحالي وآخر فحص مع زرّي **Check now** و**Download update**.
-The companion checks GitHub itself on startup and every 6 hours; when a newer release exists the toolbar shows an **Update** button, and **⚙ System → Updates** shows the current version, last check time, **Check now**, and **Download update**.
+السيرفر المساعد نفسه يفحص GitHub عند التشغيل وكل 6 ساعات؛ عند وجود إصدار جديد يظهر زر **Update** في شريط الأدوات، وقسم **⚙ Settings → General → Updates** يعرض الإصدار الحالي وآخر فحص مع زرّي **Check now** و**Download update**.
+The companion checks GitHub itself on startup and every 6 hours; when a newer release exists the toolbar shows an **Update** button, and **⚙ Settings → General → Updates** shows the current version, last check time, **Check now**, and **Download update**.
 
 #### `GET /api/browsers`
 قائمة المتصفحات المكتشفة على هذا الجهاز لاختيار متصفح فتح الروابط في الاستوديو / Browsers detected on this PC for the Studio open-url picker
@@ -398,7 +398,7 @@ To choose the browser for a URL send `browser` with the `open_url` action (empty
 The deck reaches the companion over **WiFi** or **Bluetooth LE**; switch from the Studio or from the deck screen itself. The BLE name is always **`NaxusKey`**, advertising starts at boot (before WiFi is even attempted) and the name is drawn on the splash screen. On a fresh deck the first boot shows an on-device **Choose connection** screen: **Wi-Fi**, **Bluetooth only** (no network, WiFi radio off), or the **Wi-Fi Setup Portal** directly. Holding the top status bar reopens it anytime.
 
 1. افتح **System** في الاستوديو ثم قسم **Deck connection**.
-   Open **System → Deck connection** in the Studio.
+   Open **⚙ Settings → Deck → Deck connection**.
 2. اختر **Bluetooth**: السيرفر يبدأ البحث عن `NaxusKey`، والجهاز يقرأ الاختيار من `/api/health` ويعيد التشغيل على البلوتوث خلال ثوانٍ.
    Pick **Bluetooth**: the companion scans for `NaxusKey`, the deck reads the choice from `/api/health` and restarts into BLE within seconds.
 3. لا يوجد اقتران (no pairing): الاتصال يعمل كقناة بيانات فقط، وكل أوامر `API` تمر كما هي عبر البلوتوث.
@@ -416,7 +416,7 @@ The deck reaches the companion over **WiFi** or **Bluetooth LE**; switch from th
 
 قسم **Deck settings** في لوحة System يضبط الجهاز نفسه — ويصل عبر WiFi أو البلوتوث على السواء، بدون بوابة إعداد ولا كابل USB:
 
-The **Deck settings** row in the System panel configures the deck itself — over WiFi or Bluetooth, no setup portal and no USB cable:
+The **Deck settings** row in **⚙ Settings → Deck** configures the deck itself — over WiFi or Bluetooth, no setup portal and no USB cable:
 
 - **WiFi SSID + password**: تُحفظ في الجهاز ويستخدمها عند الإقلاع التالي على WiFi (أو فوراً بعد إعادة التشغيل من الاستوديو).
   **WiFi SSID + password**: stored on the deck and used on its next WiFi boot.

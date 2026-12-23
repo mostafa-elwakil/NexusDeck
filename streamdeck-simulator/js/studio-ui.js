@@ -239,7 +239,7 @@ class StudioUI {
         studioContainer.appendChild(this.createProfilesPanel());
         studioContainer.appendChild(this.createHistoryPanel());
         document.body.appendChild(studioContainer);
-        document.body.appendChild(this.createSystemPanel());
+        document.body.appendChild(this.createSettingsModal());
         document.body.appendChild(this.createLightPanel());
     }
 
@@ -287,10 +287,6 @@ class StudioUI {
                     <span class="icon">⬆</span>
                     <span class="label" id="update-banner-label">Update</span>
                 </button>
-                <button id="btn-system" class="toolbar-btn" title="Background & system settings" aria-label="System settings">
-                    <span class="icon">⚙</span>
-                    <span class="label">System</span>
-                </button>
             </div>
             <div class="toolbar-section">
                 <label>Size</label>
@@ -304,6 +300,12 @@ class StudioUI {
                     <span class="label">Import</span>
                 </button>
                 <input type="file" id="file-import-profile" accept=".json" style="display: none;">
+            </div>
+            <div class="toolbar-section toolbar-settings-section">
+                <button id="btn-settings" class="toolbar-btn toolbar-btn-settings" title="Settings" aria-label="Settings" aria-haspopup="dialog" aria-expanded="false">
+                    <span class="icon">⚙</span>
+                    <span class="label">Settings</span>
+                </button>
             </div>
         `;
         return toolbar;
@@ -508,178 +510,287 @@ class StudioUI {
         return panel;
     }
 
-    createSystemPanel() {
-        const panel = document.createElement('div');
-        panel.id = 'system-panel';
-        panel.className = 'system-panel';
-        panel.innerHTML = `
-            <div class="history-header">
-                <div>
-                    <p class="panel-kicker">Background & system</p>
-                    <h3>System</h3>
-                </div>
-                <button id="btn-close-system" class="close-btn" title="Hide panel">×</button>
-            </div>
-            <div style="padding: 4px 16px 16px;">
-                <div class="system-row">
+    createSettingsModal() {
+        const modal = document.createElement('div');
+        modal.id = 'settings-modal';
+        modal.className = 'settings-modal';
+        modal.setAttribute('role', 'dialog');
+        modal.setAttribute('aria-modal', 'true');
+        modal.setAttribute('aria-labelledby', 'settings-title');
+        modal.innerHTML = `
+            <div class="settings-backdrop" data-close-settings></div>
+            <div class="settings-dialog">
+                <header class="settings-header">
                     <div>
-                        <div class="system-label">Run in background</div>
-                        <div class="system-hint" id="system-autostart-via">Start automatically at login</div>
+                        <p class="panel-kicker">NexusDeck preferences</p>
+                        <h2 id="settings-title">Settings</h2>
                     </div>
-                    <label class="switch" title="Toggle background startup">
-                        <input type="checkbox" id="system-autostart-toggle">
-                        <span class="slider"></span>
-                    </label>
+                    <button id="btn-close-settings" class="close-btn" title="Close settings" aria-label="Close settings">×</button>
+                </header>
+                <div class="settings-body">
+                    <nav class="settings-nav" role="tablist" aria-label="Settings sections">
+                        <button class="settings-tab is-active" type="button" role="tab" aria-selected="true" data-settings-tab="general">
+                            <span class="settings-tab-icon">⚙</span><span>General</span>
+                        </button>
+                        <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="audio">
+                            <span class="settings-tab-icon">🔊</span><span>Audio</span>
+                        </button>
+                        <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="deck">
+                            <span class="settings-tab-icon">🎛</span><span>Deck</span>
+                        </button>
+                        <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="integrations">
+                            <span class="settings-tab-icon">🔗</span><span>Integrations</span>
+                        </button>
+                        <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="security">
+                            <span class="settings-tab-icon">🔒</span><span>Security &amp; data</span>
+                        </button>
+                    </nav>
+                    <div class="settings-content">
+                        <section class="settings-section is-active" data-settings-panel="general" id="settings-panel-general" role="tabpanel">
+                            <div class="settings-section-head">
+                                <h3>General</h3>
+                                <p>Startup, background behaviour and updates.</p>
+                            </div>
+                            <div class="system-row">
+                                <div>
+                                    <div class="system-label">Run in background</div>
+                                    <div class="system-hint" id="system-autostart-via">Start automatically at login</div>
+                                </div>
+                                <label class="switch" title="Toggle background startup">
+                                    <input type="checkbox" id="system-autostart-toggle">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                            <div class="system-row">
+                                <div>
+                                    <div class="system-label">Companion server</div>
+                                    <div class="system-hint">Stop the background server process</div>
+                                </div>
+                                <button id="btn-quit-server" class="btn btn-secondary" type="button" style="flex: none;">Quit</button>
+                            </div>
+                            <div class="system-row" style="display: block;">
+                                <div class="system-label">⬆️ Updates</div>
+                                <div class="system-hint" id="update-status-line">Checking GitHub for updates…</div>
+                                <div class="system-hint" id="update-detail-line"></div>
+                                <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
+                                    <button id="btn-check-update" class="btn btn-secondary" type="button" style="flex: 1; min-width: 110px;">Check now</button>
+                                    <button id="btn-download-update" class="btn btn-primary" type="button" style="flex: 1; min-width: 110px; display: none;">Download update</button>
+                                </div>
+                                <div class="system-hint" style="margin-top: 6px;">
+                                    Checks GitHub Releases automatically on startup and every 6 hours. Current version: <strong id="update-current-version">…</strong>
+                                </div>
+                            </div>
+                            <div class="system-status" id="system-status-line"></div>
+                        </section>
+
+                        <section class="settings-section" data-settings-panel="audio" id="settings-panel-audio" role="tabpanel">
+                            <div class="settings-section-head">
+                                <h3>Audio</h3>
+                                <p>Companion PC master volume, mute and output device.</p>
+                            </div>
+                            <div class="system-row" style="display: block;" id="audio-section">
+                                <div class="system-label">🔊 Audio</div>
+                                <div class="system-hint" id="audio-status-line">Checking audio output…</div>
+                                <div style="display: flex; gap: 8px; align-items: center; margin-top: 8px;">
+                                    <span class="system-hint" style="flex: none; min-width: 60px;">Volume</span>
+                                    <input type="range" id="audio-volume" min="0" max="100" step="1" value="50" style="flex: 1;" aria-label="Master volume">
+                                    <span class="system-hint" id="audio-volume-value" style="flex: none; min-width: 38px; text-align: right;">50%</span>
+                                    <button id="btn-audio-mute" class="btn btn-secondary" type="button" style="flex: none; padding: 5px 9px; font-size: 12px;" title="Mute / unmute">🔊 Mute</button>
+                                </div>
+                                <div style="display: flex; gap: 6px; margin-top: 8px; align-items: center;">
+                                    <span class="system-hint" style="flex: none; min-width: 60px;">Output</span>
+                                    <select id="audio-output-select" class="form-control" style="flex: 1; min-width: 0;" aria-label="Audio output device">
+                                        <option value="">Loading audio outputs…</option>
+                                    </select>
+                                    <button id="btn-audio-refresh" class="btn btn-secondary" type="button" style="flex: none; padding: 5px 9px; font-size: 12px;" title="Refresh audio devices">🔄</button>
+                                </div>
+                                <div class="system-hint" style="margin-top: 6px;" id="audio-backend-line"></div>
+                            </div>
+                        </section>
+
+                        <section class="settings-section" data-settings-panel="deck" id="settings-panel-deck" role="tabpanel">
+                            <div class="settings-section-head">
+                                <h3>Deck</h3>
+                                <p>How the companion talks to NaxusKey, and the settings stored on the deck.</p>
+                            </div>
+                            <div class="system-row" style="display: block;">
+                                <div class="system-label">Deck connection</div>
+                                <div class="system-hint" id="transport-status-line">Checking…</div>
+                                <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
+                                    <button id="btn-transport-wifi" class="btn btn-secondary" type="button" style="flex: 1; min-width: 110px;">WiFi (LAN)</button>
+                                    <button id="btn-transport-bt" class="btn btn-secondary" type="button" style="flex: 1; min-width: 110px;">Bluetooth + WiFi backup</button>
+                                    <button id="btn-transport-bt-only" class="btn btn-secondary" type="button" style="flex: 1; min-width: 110px;">Bluetooth only (WiFi off)</button>
+                                </div>
+                                <div class="system-hint" style="margin-top: 6px;">
+                                    Bluetooth needs no pairing: the companion finds <strong>NaxusKey</strong> and runs the same API over BLE.
+                                    Pick <strong>Bluetooth only</strong> to turn the deck's WiFi radio off completely.
+                                    The deck switches within a few seconds. Music streaming stays WiFi-only.
+                                </div>
+                            </div>
+                            <div class="system-row" style="display: block;">
+                                <div class="system-label">⚙️ Deck settings (WiFi or Bluetooth)</div>
+                                <div class="system-hint" id="deck-status-line">Checking…</div>
+                                <div style="display: flex; gap: 6px; margin-top: 8px;">
+                                    <input type="text" id="deck-wifi-ssid" class="form-control" placeholder="WiFi name (SSID) — clear to forget" style="flex: 1; min-width: 0;" autocomplete="off">
+                                </div>
+                                <div style="display: flex; gap: 6px; margin-top: 6px;">
+                                    <input type="password" id="deck-wifi-pass" class="form-control" placeholder="WiFi password (blank = keep current)" style="flex: 1; min-width: 0;" autocomplete="new-password">
+                                </div>
+                                <div style="display: flex; gap: 6px; margin-top: 6px;">
+                                    <input type="text" id="deck-server-url" class="form-control" placeholder="Server URL (blank = auto / keep current)" style="flex: 1; min-width: 0;" autocomplete="off">
+                                </div>
+                                <div style="display: flex; gap: 6px; margin-top: 8px; align-items: center;">
+                                    <span class="system-hint" style="flex: none; min-width: 74px;">Brightness</span>
+                                    <input type="range" id="deck-brightness" min="10" max="100" step="5" value="100" style="flex: 1;">
+                                    <span class="system-hint" id="deck-brightness-value" style="flex: none; min-width: 38px; text-align: right;">100%</span>
+                                </div>
+                                <div style="display: flex; gap: 6px; margin-top: 8px; align-items: center;">
+                                    <span class="system-hint" style="flex: none; min-width: 74px;">Background</span>
+                                    <input type="color" id="deck-bg-color" value="#0d0f14" style="flex: none; width: 48px; height: 30px; padding: 0; border: none; background: none;">
+                                    <label class="system-hint" style="flex: 1; display: flex; gap: 6px; align-items: center; margin: 0;">
+                                        <input type="checkbox" id="deck-bg-custom"> Pin this color (else follow the profile)
+                                    </label>
+                                </div>
+                                <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
+                                    <button id="btn-deck-save" class="btn btn-secondary" type="button" style="flex: 1;">💾 Save to deck</button>
+                                    <button id="btn-deck-reboot" class="btn btn-secondary" type="button" style="flex: 1;">🔄 Reboot deck</button>
+                                    <button id="btn-deck-cal" class="btn btn-secondary" type="button" style="flex: 1;">🎯 Touch calibration</button>
+                                </div>
+                                <div class="system-hint" style="margin-top: 6px;">
+                                    Stored on the companion and pushed to <strong>NaxusKey</strong> on its next sync — works over Bluetooth too, so no setup portal and no USB cable are needed.
+                                </div>
+                            </div>
+                        </section>
+
+                        <section class="settings-section" data-settings-panel="integrations" id="settings-panel-integrations" role="tabpanel">
+                            <div class="settings-section-head">
+                                <h3>Integrations</h3>
+                                <p>Connect Google Calendar and Spotify for live widgets and actions.</p>
+                            </div>
+                            <div class="system-row" style="display: block;">
+                                <div class="system-label">📅 Google Calendar</div>
+                                <div class="system-hint" id="google-status-line">Not connected</div>
+                                <div style="display: flex; gap: 6px; margin-top: 8px;">
+                                    <input type="text" id="gcal-ical-url" class="form-control" placeholder="Secret iCal URL (easiest — no setup)" style="flex: 1; min-width: 0;">
+                                </div>
+                                <div class="system-hint" style="margin-top: 4px;">Google Calendar → ⚙ Settings → Integrate calendar → Secret iCal address</div>
+                                <div style="display: flex; gap: 6px; margin-top: 8px;">
+                                    <input type="text" id="google-client-id" class="form-control" placeholder="Client ID (advanced: OAuth)" style="flex: 1; min-width: 0;">
+                                </div>
+                                <div style="display: flex; gap: 6px; margin-top: 6px;">
+                                    <input type="password" id="google-client-secret" class="form-control" placeholder="Client secret (saved on server only)" style="flex: 1; min-width: 0;">
+                                </div>
+                                <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
+                                    <button id="btn-google-save" class="btn btn-secondary" type="button" style="flex: 1;">💾 Save</button>
+                                    <button id="btn-google-connect" class="btn btn-secondary" type="button" style="flex: 1;">🔗 Connect</button>
+                                    <button id="btn-google-disconnect" class="btn btn-secondary" type="button" style="flex: 1;">⏏ Forget</button>
+                                </div>
+                            </div>
+                            <div class="system-row" style="display: block;">
+                                <div class="system-label">🎵 Spotify</div>
+                                <div class="system-hint" id="spotify-status-line">Not connected</div>
+                                <div class="system-hint" style="margin-top: 4px;">Needs Premium + Spotify open on phone/PC. Get a free Client ID at developer.spotify.com → app → redirect URI below.</div>
+                                <div class="system-hint" id="spotify-redirect-line" style="word-break: break-all;"></div>
+                                <div style="display: flex; gap: 6px; margin-top: 8px;">
+                                    <input type="text" id="spotify-client-id" class="form-control" placeholder="Client ID" style="flex: 1; min-width: 0;">
+                                </div>
+                                <div style="display: flex; gap: 6px; margin-top: 6px;">
+                                    <input type="password" id="spotify-client-secret" class="form-control" placeholder="Client secret (saved on server only)" style="flex: 1; min-width: 0;">
+                                </div>
+                                <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
+                                    <button id="btn-spotify-save" class="btn btn-secondary" type="button" style="flex: 1;">💾 Save</button>
+                                    <button id="btn-spotify-connect" class="btn btn-secondary" type="button" style="flex: 1;">🔗 Connect</button>
+                                    <button id="btn-spotify-disconnect" class="btn btn-secondary" type="button" style="flex: 1;">⏏ Forget</button>
+                                </div>
+                            </div>
+                        </section>
+
+                        <section class="settings-section" data-settings-panel="security" id="settings-panel-security" role="tabpanel">
+                            <div class="settings-section-head">
+                                <h3>Security &amp; data</h3>
+                                <p>LAN pairing token and the local state folder with change history.</p>
+                            </div>
+                            <div class="system-row" style="display: block;">
+                                <div class="system-label">🔒 LAN Security (pairing token)</div>
+                                <div class="system-hint" id="api-token-status-line">Checking…</div>
+                                <div style="display: flex; gap: 6px; margin-top: 8px;">
+                                    <input type="password" id="api-token-input" class="form-control" placeholder="Paste API token (phones / LAN browsers)" style="flex: 1; min-width: 0;">
+                                </div>
+                                <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
+                                    <button id="btn-token-save" class="btn btn-secondary" type="button" style="flex: 1;">💾 Save</button>
+                                    <button id="btn-token-copy" class="btn btn-secondary" type="button" style="flex: 1;">📋 Copy</button>
+                                    <button id="btn-token-regen" class="btn btn-secondary" type="button" style="flex: 1;" title="Works on this PC; re-pair ESP + phones after">🎲 New token</button>
+                                </div>
+                                <div class="system-hint" style="margin-top: 6px;">ESP: paste the token in the NexusDeck-Setup portal → API token. Same-PC browsers need nothing.</div>
+                            </div>
+                            <div class="system-row state-collapsible" style="display: block;" id="state-history-section">
+                                <button id="btn-toggle-state-history" class="state-toggle" type="button" aria-expanded="false">
+                                    <span class="system-label">💾 State folder & history</span>
+                                    <span class="state-chevron" aria-hidden="true">▸</span>
+                                </button>
+                                <div class="state-body" id="state-history-body" hidden>
+                                    <div class="system-hint" id="state-dir-line" style="word-break: break-all;">—</div>
+                                    <div id="state-files-list" style="margin-top: 6px; font-size: 12px;"></div>
+                                    <div id="state-changes-list" style="margin-top: 6px; font-size: 12px; max-height: 130px; overflow-y: auto;"></div>
+                                    <div id="state-backups-list" style="margin-top: 6px; font-size: 12px;"></div>
+                                </div>
+                            </div>
+                        </section>
+                    </div>
                 </div>
-                <div class="system-row">
-                    <div>
-                        <div class="system-label">Companion server</div>
-                        <div class="system-hint">Stop the background server process</div>
-                    </div>
-                    <button id="btn-quit-server" class="btn btn-secondary" type="button" style="flex: none;">Quit</button>
-                </div>
-                <div class="system-row" style="display: block;" id="audio-section">
-                    <div class="system-label">🔊 Audio</div>
-                    <div class="system-hint" id="audio-status-line">Checking audio output…</div>
-                    <div style="display: flex; gap: 8px; align-items: center; margin-top: 8px;">
-                        <span class="system-hint" style="flex: none; min-width: 60px;">Volume</span>
-                        <input type="range" id="audio-volume" min="0" max="100" step="1" value="50" style="flex: 1;" aria-label="Master volume">
-                        <span class="system-hint" id="audio-volume-value" style="flex: none; min-width: 38px; text-align: right;">50%</span>
-                        <button id="btn-audio-mute" class="btn btn-secondary" type="button" style="flex: none; padding: 5px 9px; font-size: 12px;" title="Mute / unmute">🔊 Mute</button>
-                    </div>
-                    <div style="display: flex; gap: 6px; margin-top: 8px; align-items: center;">
-                        <span class="system-hint" style="flex: none; min-width: 60px;">Output</span>
-                        <select id="audio-output-select" class="form-control" style="flex: 1; min-width: 0;" aria-label="Audio output device">
-                            <option value="">Loading audio outputs…</option>
-                        </select>
-                        <button id="btn-audio-refresh" class="btn btn-secondary" type="button" style="flex: none; padding: 5px 9px; font-size: 12px;" title="Refresh audio devices">🔄</button>
-                    </div>
-                    <div class="system-hint" style="margin-top: 6px;" id="audio-backend-line"></div>
-                </div>
-                <div class="system-row" style="display: block;">
-                    <div class="system-label">⬆️ Updates</div>
-                    <div class="system-hint" id="update-status-line">Checking GitHub for updates…</div>
-                    <div class="system-hint" id="update-detail-line"></div>
-                    <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
-                        <button id="btn-check-update" class="btn btn-secondary" type="button" style="flex: 1; min-width: 110px;">Check now</button>
-                        <button id="btn-download-update" class="btn btn-primary" type="button" style="flex: 1; min-width: 110px; display: none;">Download update</button>
-                    </div>
-                    <div class="system-hint" style="margin-top: 6px;">
-                        Checks GitHub Releases automatically on startup and every 6 hours. Current version: <strong id="update-current-version">…</strong>
-                    </div>
-                </div>
-                <div class="system-row" style="display: block;">
-                    <div class="system-label">Deck connection</div>
-                    <div class="system-hint" id="transport-status-line">Checking…</div>
-                    <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
-                        <button id="btn-transport-wifi" class="btn btn-secondary" type="button" style="flex: 1; min-width: 110px;">WiFi (LAN)</button>
-                        <button id="btn-transport-bt" class="btn btn-secondary" type="button" style="flex: 1; min-width: 110px;">Bluetooth + WiFi backup</button>
-                        <button id="btn-transport-bt-only" class="btn btn-secondary" type="button" style="flex: 1; min-width: 110px;">Bluetooth only (WiFi off)</button>
-                    </div>
-                    <div class="system-hint" style="margin-top: 6px;">
-                        Bluetooth needs no pairing: the companion finds <strong>NaxusKey</strong> and runs the same API over BLE.
-                        Pick <strong>Bluetooth only</strong> to turn the deck's WiFi radio off completely.
-                        The deck switches within a few seconds. Music streaming stays WiFi-only.
-                    </div>
-                </div>
-                <div class="system-row" style="display: block;">
-                    <div class="system-label">⚙️ Deck settings (WiFi or Bluetooth)</div>
-                    <div class="system-hint" id="deck-status-line">Checking…</div>
-                    <div style="display: flex; gap: 6px; margin-top: 8px;">
-                        <input type="text" id="deck-wifi-ssid" class="form-control" placeholder="WiFi name (SSID) — clear to forget" style="flex: 1; min-width: 0;" autocomplete="off">
-                    </div>
-                    <div style="display: flex; gap: 6px; margin-top: 6px;">
-                        <input type="password" id="deck-wifi-pass" class="form-control" placeholder="WiFi password (blank = keep current)" style="flex: 1; min-width: 0;" autocomplete="new-password">
-                    </div>
-                    <div style="display: flex; gap: 6px; margin-top: 6px;">
-                        <input type="text" id="deck-server-url" class="form-control" placeholder="Server URL (blank = auto / keep current)" style="flex: 1; min-width: 0;" autocomplete="off">
-                    </div>
-                    <div style="display: flex; gap: 6px; margin-top: 8px; align-items: center;">
-                        <span class="system-hint" style="flex: none; min-width: 74px;">Brightness</span>
-                        <input type="range" id="deck-brightness" min="10" max="100" step="5" value="100" style="flex: 1;">
-                        <span class="system-hint" id="deck-brightness-value" style="flex: none; min-width: 38px; text-align: right;">100%</span>
-                    </div>
-                    <div style="display: flex; gap: 6px; margin-top: 8px; align-items: center;">
-                        <span class="system-hint" style="flex: none; min-width: 74px;">Background</span>
-                        <input type="color" id="deck-bg-color" value="#0d0f14" style="flex: none; width: 48px; height: 30px; padding: 0; border: none; background: none;">
-                        <label class="system-hint" style="flex: 1; display: flex; gap: 6px; align-items: center; margin: 0;">
-                            <input type="checkbox" id="deck-bg-custom"> Pin this color (else follow the profile)
-                        </label>
-                    </div>
-                    <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
-                        <button id="btn-deck-save" class="btn btn-secondary" type="button" style="flex: 1;">💾 Save to deck</button>
-                        <button id="btn-deck-reboot" class="btn btn-secondary" type="button" style="flex: 1;">🔄 Reboot deck</button>
-                        <button id="btn-deck-cal" class="btn btn-secondary" type="button" style="flex: 1;">🎯 Touch calibration</button>
-                    </div>
-                    <div class="system-hint" style="margin-top: 6px;">
-                        Stored on the companion and pushed to <strong>NaxusKey</strong> on its next sync — works over Bluetooth too, so no setup portal and no USB cable are needed.
-                    </div>
-                </div>
-                <div class="system-row" style="display: block;">
-                    <div class="system-label">🔒 LAN Security (pairing token)</div>
-                    <div class="system-hint" id="api-token-status-line">Checking…</div>
-                    <div style="display: flex; gap: 6px; margin-top: 8px;">
-                        <input type="password" id="api-token-input" class="form-control" placeholder="Paste API token (phones / LAN browsers)" style="flex: 1; min-width: 0;">
-                    </div>
-                    <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
-                        <button id="btn-token-save" class="btn btn-secondary" type="button" style="flex: 1;">💾 Save</button>
-                        <button id="btn-token-copy" class="btn btn-secondary" type="button" style="flex: 1;">📋 Copy</button>
-                        <button id="btn-token-regen" class="btn btn-secondary" type="button" style="flex: 1;" title="Works on this PC; re-pair ESP + phones after">🎲 New token</button>
-                    </div>
-                    <div class="system-hint" style="margin-top: 6px;">ESP: paste the token in the NexusDeck-Setup portal → API token. Same-PC browsers need nothing.</div>
-                </div>
-                <div class="system-row" style="display: block;">
-                    <div class="system-label">📅 Google Calendar</div>
-                    <div class="system-hint" id="google-status-line">Not connected</div>
-                    <div style="display: flex; gap: 6px; margin-top: 8px;">
-                        <input type="text" id="gcal-ical-url" class="form-control" placeholder="Secret iCal URL (easiest — no setup)" style="flex: 1; min-width: 0;">
-                    </div>
-                    <div class="system-hint" style="margin-top: 4px;">Google Calendar → ⚙ Settings → Integrate calendar → Secret iCal address</div>
-                    <div style="display: flex; gap: 6px; margin-top: 8px;">
-                        <input type="text" id="google-client-id" class="form-control" placeholder="Client ID (advanced: OAuth)" style="flex: 1; min-width: 0;">
-                    </div>
-                    <div style="display: flex; gap: 6px; margin-top: 6px;">
-                        <input type="password" id="google-client-secret" class="form-control" placeholder="Client secret (saved on server only)" style="flex: 1; min-width: 0;">
-                    </div>
-                    <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
-                        <button id="btn-google-save" class="btn btn-secondary" type="button" style="flex: 1;">💾 Save</button>
-                        <button id="btn-google-connect" class="btn btn-secondary" type="button" style="flex: 1;">🔗 Connect</button>
-                        <button id="btn-google-disconnect" class="btn btn-secondary" type="button" style="flex: 1;">⏏ Forget</button>
-                    </div>
-                </div>
-                <div class="system-row" style="display: block;">
-                    <div class="system-label">🎵 Spotify</div>
-                    <div class="system-hint" id="spotify-status-line">Not connected</div>
-                    <div class="system-hint" style="margin-top: 4px;">Needs Premium + Spotify open on phone/PC. Get a free Client ID at developer.spotify.com → app → redirect URI below.</div>
-                    <div class="system-hint" id="spotify-redirect-line" style="word-break: break-all;"></div>
-                    <div style="display: flex; gap: 6px; margin-top: 8px;">
-                        <input type="text" id="spotify-client-id" class="form-control" placeholder="Client ID" style="flex: 1; min-width: 0;">
-                    </div>
-                    <div style="display: flex; gap: 6px; margin-top: 6px;">
-                        <input type="password" id="spotify-client-secret" class="form-control" placeholder="Client secret (saved on server only)" style="flex: 1; min-width: 0;">
-                    </div>
-                    <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
-                        <button id="btn-spotify-save" class="btn btn-secondary" type="button" style="flex: 1;">💾 Save</button>
-                        <button id="btn-spotify-connect" class="btn btn-secondary" type="button" style="flex: 1;">🔗 Connect</button>
-                        <button id="btn-spotify-disconnect" class="btn btn-secondary" type="button" style="flex: 1;">⏏ Forget</button>
-                    </div>
-                </div>
-                <div class="system-row state-collapsible" style="display: block;" id="state-history-section">
-                    <button id="btn-toggle-state-history" class="state-toggle" type="button" aria-expanded="false">
-                        <span class="system-label">💾 State folder & history</span>
-                        <span class="state-chevron" aria-hidden="true">▸</span>
-                    </button>
-                    <div class="state-body" id="state-history-body" hidden>
-                        <div class="system-hint" id="state-dir-line" style="word-break: break-all;">—</div>
-                        <div id="state-files-list" style="margin-top: 6px; font-size: 12px;"></div>
-                        <div id="state-changes-list" style="margin-top: 6px; font-size: 12px; max-height: 130px; overflow-y: auto;"></div>
-                        <div id="state-backups-list" style="margin-top: 6px; font-size: 12px;"></div>
-                    </div>
-                </div>
-                <div class="system-status" id="system-status-line"></div>
             </div>
         `;
-        return panel;
+        return modal;
+    }
+
+    setSettingsTab(name) {
+        const tabs = Array.from(document.querySelectorAll('.settings-tab[data-settings-tab]'));
+        if (!tabs.length) return;
+        let target = name;
+        if (!tabs.some((tab) => tab.dataset.settingsTab === target)) {
+            target = tabs[0].dataset.settingsTab;
+        }
+        tabs.forEach((tab) => {
+            const active = tab.dataset.settingsTab === target;
+            tab.classList.toggle('is-active', active);
+            tab.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        document.querySelectorAll('.settings-section[data-settings-panel]').forEach((section) => {
+            section.classList.toggle('is-active', section.dataset.settingsPanel === target);
+        });
+        const content = document.querySelector('.settings-content');
+        if (content) content.scrollTop = 0;
+        try {
+            localStorage.setItem('nexusdeck_settings_tab', target);
+        } catch (error) {
+            // storage unavailable: tab choice just won't persist
+        }
+    }
+
+    openSettings(tab) {
+        document.body.classList.add('settings-open');
+        const button = document.getElementById('btn-settings');
+        button?.classList.add('active');
+        button?.setAttribute('aria-expanded', 'true');
+        let saved = 'general';
+        try {
+            saved = localStorage.getItem('nexusdeck_settings_tab') || 'general';
+        } catch (error) {
+            // ignore
+        }
+        this.setSettingsTab(tab || saved);
+        setTimeout(() => document.getElementById('btn-close-settings')?.focus(), 0);
+        this.loadSettingsState();
+    }
+
+    closeSettings() {
+        if (!document.body.classList.contains('settings-open')) return;
+        document.body.classList.remove('settings-open');
+        const button = document.getElementById('btn-settings');
+        button?.classList.remove('active');
+        button?.setAttribute('aria-expanded', 'false');
+        this.stopAudioPolling();
+        button?.focus();
     }
 
     // ESP32 WS2812 whole-strip control: pushes the master state to the
@@ -999,7 +1110,7 @@ class StudioUI {
 
     // Update check: the companion probes GitHub Releases on startup and every
     // 6 h; /api/update-check returns its cache (force=1 asks GitHub now). The
-    // toolbar banner and System → Updates row both reflect the result.
+    // toolbar banner and Settings → Updates row both reflect the result.
     applyUpdateInfo(update) {
         this.updateInfoLoaded = true;
         this.latestUpdate = update && update.available ? update : null;
@@ -1096,7 +1207,7 @@ class StudioUI {
         }
     }
 
-    async loadSystemState() {
+    async loadSettingsState() {
         const toggle = document.getElementById('system-autostart-toggle');
         const via = document.getElementById('system-autostart-via');
         const status = document.getElementById('system-status-line');
@@ -1117,7 +1228,7 @@ class StudioUI {
                     : `Background startup not supported here: ${result.via || ''}`;
             }
         } catch (error) {
-            if (status) status.textContent = `System status unavailable: ${error.message}`;
+            if (status) status.textContent = `Settings unavailable: ${error.message}`;
             if (toggle) toggle.disabled = true;
         }
         await this.loadGoogleState();
@@ -1136,7 +1247,7 @@ class StudioUI {
     startAudioPolling() {
         if (this.audioTimer) return;
         this.audioTimer = setInterval(() => {
-            if (document.body.classList.contains('system-open') && !this.audioSliderDragging) {
+            if (document.body.classList.contains('settings-open') && !this.audioSliderDragging) {
                 this.loadAudioState(false);
             }
         }, 1500);
@@ -1677,7 +1788,7 @@ class StudioUI {
                 throw new Error(result.error || 'Failed to start Google login');
             }
             window.open(result.url, '_blank', 'noopener,noreferrer');
-            this.showToast('Approve in the Google tab, then reopen System to refresh', 4000);
+            this.showToast('Approve in the Google tab, then reopen Settings to refresh', 4000);
         } catch (error) {
             this.showToast(error.message, 3000);
         }
@@ -1765,7 +1876,7 @@ class StudioUI {
                 throw new Error(result.error || 'Failed to start Spotify login');
             }
             window.open(result.url, '_blank', 'noopener,noreferrer');
-            this.showToast('Approve in the Spotify tab, then reopen System to refresh', 4000);
+            this.showToast('Approve in the Spotify tab, then reopen Settings to refresh', 4000);
         } catch (error) {
             this.showToast(error.message, 3000);
         }
@@ -2026,13 +2137,24 @@ class StudioUI {
             document.getElementById('btn-toggle-history')?.classList.remove('active');
         });
 
-        document.getElementById('btn-system')?.addEventListener('click', () => {
-            const open = document.body.classList.toggle('system-open');
-            document.getElementById('btn-system')?.classList.toggle('active', open);
-            if (open) {
-                this.loadSystemState();
-            } else {
-                this.stopAudioPolling();
+        document.getElementById('btn-settings')?.addEventListener('click', () => {
+            this.openSettings();
+        });
+
+        document.querySelectorAll('.settings-tab[data-settings-tab]').forEach((tab) => {
+            tab.addEventListener('click', () => this.setSettingsTab(tab.dataset.settingsTab));
+        });
+
+        document.getElementById('settings-modal')?.addEventListener('click', (event) => {
+            if (event.target === event.currentTarget || event.target.dataset.closeSettings !== undefined) {
+                this.closeSettings();
+            }
+        });
+
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape' && document.body.classList.contains('settings-open')) {
+                event.preventDefault();
+                this.closeSettings();
             }
         });
 
@@ -2043,13 +2165,11 @@ class StudioUI {
             this.applyStateHistoryCollapsed();
         });
 
-        document.getElementById('btn-close-system')?.addEventListener('click', () => {
-            document.body.classList.remove('system-open');
-            document.getElementById('btn-system')?.classList.remove('active');
-            this.stopAudioPolling();
+        document.getElementById('btn-close-settings')?.addEventListener('click', () => {
+            this.closeSettings();
         });
 
-        // System audio controls
+        // Settings audio controls
         const audioSlider = document.getElementById('audio-volume');
         audioSlider?.addEventListener('input', (e) => {
             this.audioSliderDragging = true;
@@ -2123,7 +2243,7 @@ class StudioUI {
                 toggle.checked = !toggle.checked;
                 this.showToast(error.message, 3000);
             } finally {
-                this.loadSystemState();
+                this.loadSettingsState();
             }
         });
 
@@ -2987,7 +3107,7 @@ class StudioUI {
                     <select id="action-audio-device" class="form-control">
                         <option value="">Loading output devices…</option>
                     </select>
-                    <small style="opacity: 0.7;">List comes from the companion PC. Refresh in ⚙ System → Audio if you plug in a new device.</small>
+                    <small style="opacity: 0.7;">List comes from the companion PC. Refresh in ⚙ Settings → Audio if you plug in a new device.</small>
                 </div>
             `,
             'home_assistant': `
@@ -3135,7 +3255,7 @@ class StudioUI {
             'calendar': `
                 <div class="form-group">
                     <label>Google Calendar</label>
-                    <p class="text-muted" style="font-size: 12px; color: #888;">Tap shows upcoming events on the ESP32 screen. Connect once in ⚙ System → Google Calendar.</p>
+                    <p class="text-muted" style="font-size: 12px; color: #888;">Tap shows upcoming events on the ESP32 screen. Connect once in ⚙ Settings → Integrations.</p>
                 </div>
             `,
             'music': `
@@ -3156,7 +3276,7 @@ class StudioUI {
                         <option value="previous">Previous track</option>
                     </select>
                 </div>
-                <p class="text-muted" style="font-size: 12px; color: #888;">Controls Spotify on your phone/PC (Premium + open app needed). Connect once in ⚙ System → Spotify.</p>
+                <p class="text-muted" style="font-size: 12px; color: #888;">Controls Spotify on your phone/PC (Premium + open app needed). Connect once in ⚙ Settings → Integrations.</p>
             `,
             'macro': `
                 <div class="form-group">
@@ -4060,7 +4180,7 @@ class StudioUI {
                     const picker = document.getElementById('action-audio-device');
                     const deviceId = picker?.value || '';
                     if (!deviceId) {
-                        throw new Error('Select an audio output device first (refresh devices in System → Audio)');
+                        throw new Error('Select an audio output device first (refresh devices in Settings → Audio)');
                     }
                     action.device_id = deviceId;
                     const name = picker?.selectedOptions?.[0]?.dataset?.name;
