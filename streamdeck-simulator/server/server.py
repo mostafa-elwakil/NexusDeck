@@ -25,6 +25,7 @@ import base64
 
 import grid_spans
 import audio_control
+import desktop_app
 
 app = Flask(__name__)
 # CORS enabled with restrictions for security
@@ -34,7 +35,7 @@ CORS(app, origins=['http://localhost:*', 'http://127.0.0.1:*', '127.0.0.1',
 
 # Server configuration
 SERVER_VERSION = '2.4.17'
-PORT = 8765
+PORT = int(os.environ.get('NEXUSDECK_PORT') or 8765)  # override for tests/alt port
 HOST = '0.0.0.0'
 
 
@@ -3760,7 +3761,7 @@ def set_autostart_linux(enabled):
             return False, f'Could not remove service file: {error}'
         return True, 'Background service disabled and removed'
     exe, args = _server_launch_target()
-    parts = [exe] + list(args)
+    parts = [exe] + list(args) + ['--minimized']
     exec_start = ' '.join(f'"{p}"' if ' ' in p else p for p in parts)
     unit = (
         '[Unit]\n'
@@ -4883,7 +4884,7 @@ def _ensure_single_instance():
             if platform.system() == 'Windows' and getattr(sys, 'frozen', False):
                 import ctypes
                 ctypes.windll.user32.MessageBoxW(
-                    0, message + "\n\nOpen http://localhost:8765/ in your browser instead.",
+                    0, message + "\n\nDouble-click NexusDeck again to reopen its window.",
                     "NexusDeck", 0x40)
         except Exception:
             pass
@@ -5018,6 +5019,186 @@ def _maybe_start_https():
     return None
 
 
+
+# ===== Desktop shell (native window instead of browser) =====
+def _probe_text(url, timeout=1.5, context=None, marker=''):
+    """GET url (bypassing system proxies) and return its body if marker matches."""
+    try:
+        import urllib.request
+        handlers = [urllib.request.ProxyHandler({})]
+        if context is not None:
+            handlers.append(urllib.request.HTTPSHandler(context=context))
+        opener = urllib.request.build_opener(*handlers)
+        with opener.open(url, timeout=timeout) as response:
+            if getattr(response, 'status', 200) != 200:
+                return ''
+            body = response.read(8192).decode('utf-8', 'ignore')
+            if marker and marker not in body:
+                return ''
+            return body
+    except Exception:
+        return ''
+
+
+def _probe_health(url, timeout=1.5, context=None):
+    """Return the health JSON text if a NexusDeck server answers at url."""
+    return _probe_text(url, timeout=timeout, context=context, marker='NexusDeck')
+
+
+def _probe_ui(url, timeout=1.5, context=None):
+    """True when NexusDeck's Studio UI (not just the API) is served at url."""
+    return bool(_probe_text(url, timeout=timeout, context=context,
+                            marker='<title>NexusDeck'))
+
+
+def _https_works(port=443):
+    """True when the HTTPS URL on port is reachable with a trusted cert."""
+    try:
+        import ssl
+        context = ssl.create_default_context()
+        host = 'nexusdeck' if port == 443 else f'nexusdeck:{port}'
+        return bool(_probe_health(f'https://{host}/api/health', timeout=2.5,
+                                  context=context))
+    except Exception:
+        return False
+
+
+def _https_primary_works():
+    return _https_works(443)
+
+
+_HTTPS_UNSET = object()
+
+
+def _desktop_target_url(https_port=_HTTPS_UNSET):
+    """Pick the same-origin URL the browser UI normally uses.
+
+    Prefer https://nexusdeck/ only when our own HTTPS listener is up and its
+    certificate is trusted (keeps OAuth redirect URIs on the registered host);
+    otherwise fall back to plain HTTP on localhost.
+    """
+    if https_port is _HTTPS_UNSET:
+        # Unknown instance; only use HTTPS when the default port is in play.
+        if PORT == 8765 and _default_https_enabled() and _https_primary_works():
+            return 'https://nexusdeck/'
+        return f'http://localhost:{PORT}/'
+    if https_port:
+        if _https_works(https_port):
+            suffix = '' if https_port == 443 else f':{https_port}'
+            return f'https://nexusdeck{suffix}/'
+    return f'http://localhost:{PORT}/'
+
+
+def _existing_instance_url():
+    """Return the running instance URL, or None when the port is free/broken."""
+    base = f'http://127.0.0.1:{PORT}'
+    if not _probe_health(base + '/api/health', timeout=1.2):
+        return None
+    if not _probe_ui(base + '/', timeout=1.5):
+        return None
+    return _desktop_target_url()
+
+
+def _is_headless_launch(argv=None):
+    args = sys.argv[1:] if argv is None else list(argv)
+    if '--minimized' in args or '--headless' in args:
+        return True
+    env = (os.environ.get('NEXUSDECK_HEADLESS') or '').strip().lower()
+    return env in ('1', 'true', 'yes', 'on')
+
+
+def _wants_browser(argv=None):
+    args = sys.argv[1:] if argv is None else list(argv)
+    return '--browser' in args
+
+
+def _start_http_server_thread():
+    """Run the Flask app in a daemon thread so the main thread can host the GUI."""
+    from werkzeug.serving import make_server
+    httpd = make_server(HOST, PORT, app, threaded=True)
+    thread = threading.Thread(target=httpd.serve_forever,
+                              name='nexusdeck-http', daemon=True)
+    thread.start()
+    deadline = time.time() + 12.0
+    while time.time() < deadline:
+        if _probe_health(f'http://127.0.0.1:{PORT}/api/health', timeout=1.0):
+            return httpd, thread
+        time.sleep(0.15)
+    raise RuntimeError('HTTP server did not become ready in time')
+
+
+def _desktop_storage_path():
+    path = os.path.join(STATE_DIR, 'window')
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError:
+        pass
+    return path
+
+
+def _desktop_icon_path():
+    for candidate in (
+        os.path.join(RESOURCE_DIR, 'assets', 'nexusdeck.ico'),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assets', 'nexusdeck.ico'),
+    ):
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def _keep_server_alive(thread):
+    """Keep the companion server running after its window closes."""
+    try:
+        while thread.is_alive():
+            thread.join(1.0)
+    except KeyboardInterrupt:
+        print('\n\n✋ Server stopped by user')
+
+
+def _run_desktop_client(url):
+    """Open a desktop window attached to an already-running companion."""
+    try:
+        desktop_app.run_desktop_window(
+            url,
+            title='NexusDeck',
+            icon=_desktop_icon_path(),
+            storage_path=_desktop_storage_path(),
+            watchdog_url=f'http://127.0.0.1:{PORT}/api/health',
+        )
+        return 'closed'
+    except Exception as error:
+        print(f'[DESKTOP] native window unavailable: {error}')
+    if desktop_app.open_app_window(url, storage_path=_desktop_storage_path()):
+        print('[DESKTOP] opened dedicated app window (Chromium --app)')
+        return 'app-window'
+    print('[DESKTOP] no desktop shell available; opening default browser')
+    desktop_app.open_browser_window(url)
+    return 'browser'
+
+
+def _run_desktop_server(url, http_thread):
+    """Host the native window in this process; server thread keeps running."""
+    try:
+        desktop_app.run_desktop_window(
+            url,
+            title='NexusDeck',
+            icon=_desktop_icon_path(),
+            storage_path=_desktop_storage_path(),
+        )
+        print('[DESKTOP] window closed - companion server keeps running in the background')
+        _keep_server_alive(http_thread)
+        return
+    except Exception as error:
+        print(f'[DESKTOP] native window unavailable: {error}')
+    if desktop_app.open_app_window(url, storage_path=_desktop_storage_path()):
+        print('[DESKTOP] opened dedicated app window (Chromium --app)')
+        _keep_server_alive(http_thread)
+        return
+    print('[DESKTOP] no desktop shell available; opening default browser')
+    desktop_app.open_browser_window(url)
+    _keep_server_alive(http_thread)
+
+
 if __name__ == '__main__':
     _redirect_output_to_log()
     # Installer hook: create the self-signed cert + key, then exit.
@@ -5035,6 +5216,25 @@ if __name__ == '__main__':
                 _stream.reconfigure(errors='replace')
         except Exception:
             pass
+
+    headless = _is_headless_launch()
+    force_browser = _wants_browser()
+
+    # If NexusDeck is already serving (e.g. autostart in the background or a
+    # window was closed to the background), attach a new desktop window to it
+    # instead of failing with "port in use".
+    existing_url = _existing_instance_url()
+    if existing_url:
+        if headless:
+            print(f"[NexusDeck] already running at {existing_url} - nothing to do")
+            sys.exit(0)
+        if force_browser:
+            import webbrowser
+            webbrowser.open(existing_url)
+            sys.exit(0)
+        print(f"[DESKTOP] NexusDeck is already running - opening window for {existing_url}")
+        _run_desktop_client(existing_url)
+        sys.exit(0)
 
     print("=" * 70)
     print(f"NexusDeck Companion Server v{SERVER_VERSION}")
@@ -5062,15 +5262,6 @@ if __name__ == '__main__':
         _ok, _message = _bt_start()
         print(f'[BT] {_message}')
     https_port = _maybe_start_https()
-    if getattr(sys, 'frozen', False) and '--minimized' not in sys.argv:
-        import webbrowser
-        if https_port == 443:
-            browser_url = 'https://nexusdeck/'
-        elif https_port:
-            browser_url = f'https://nexusdeck:{https_port}/'
-        else:
-            browser_url = f'http://localhost:{PORT}/'
-        threading.Timer(2.0, lambda: webbrowser.open(browser_url)).start()
     print(f'[STATE] dir={STATE_DIR}')
     for info in _state_files_info():
         print(f"[STATE] {info['name']} size={info['size']} "
@@ -5085,14 +5276,37 @@ if __name__ == '__main__':
     except OSError:
         pass
 
+    if headless:
+        print('[MODE] background server (no window)')
+        try:
+            app.run(host=HOST, port=PORT, debug=False, threaded=True)
+        except KeyboardInterrupt:
+            print("\n\n✋ Server stopped by user")
+        except Exception as e:
+            print(f"\n\n❌ Server error: {e}")
+        sys.exit(0)
+
+    desktop_url = _desktop_target_url(https_port)
+
+    if force_browser:
+        import webbrowser
+        print(f'[MODE] browser ({desktop_url})')
+        threading.Timer(2.0, lambda: webbrowser.open(desktop_url)).start()
+        try:
+            app.run(host=HOST, port=PORT, debug=False, threaded=True)
+        except KeyboardInterrupt:
+            print("\n\n✋ Server stopped by user")
+        except Exception as e:
+            print(f"\n\n❌ Server error: {e}")
+        sys.exit(0)
+
+    # Default: native desktop window (the Flask server runs in a daemon
+    # thread; the GUI owns the main thread, which WebView2/WinForms requires).
+    print(f'[MODE] desktop window ({desktop_url})')
     try:
-        app.run(
-            host=HOST,
-            port=PORT,
-            debug=False,
-            threaded=True
-        )
-    except KeyboardInterrupt:
-        print("\n\n✋ Server stopped by user")
-    except Exception as e:
-        print(f"\n\n❌ Server error: {e}")
+        _httpd, _http_thread = _start_http_server_thread()
+    except Exception as error:
+        print(f'[DESKTOP] could not start server thread: {error}')
+        sys.exit(1)
+    _run_desktop_server(desktop_url, _http_thread)
+    sys.exit(0)

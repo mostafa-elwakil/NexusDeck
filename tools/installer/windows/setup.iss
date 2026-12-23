@@ -55,9 +55,9 @@ Name: "startup"; Description: "Start NexusDeck automatically at Windows logon (r
 Source: "{#StagingDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 
 [Icons]
-Name: "{group}\Open NexusDeck"; Filename: "{app}\Run-NexusDeck.bat"; IconFilename: "{app}\nexusdeck.ico"
+Name: "{group}\Open NexusDeck"; Filename: "{app}\NexusDeckCompanion.exe"; IconFilename: "{app}\nexusdeck.ico"
 Name: "{group}\Uninstall NexusDeck"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\NexusDeck"; Filename: "{app}\Run-NexusDeck.bat"; IconFilename: "{app}\nexusdeck.ico"; Tasks: desktopicon
+Name: "{autodesktop}\NexusDeck"; Filename: "{app}\NexusDeckCompanion.exe"; IconFilename: "{app}\nexusdeck.ico"; Tasks: desktopicon
 Name: "{userstartup}\NexusDeck"; Filename: "{app}\NexusDeckCompanion.exe"; Parameters: "--minimized"; Tasks: startup
 
 [Run]
@@ -67,4 +67,4 @@ Name: "{userstartup}\NexusDeck"; Filename: "{app}\NexusDeckCompanion.exe"; Param
 ; 2) add the hosts entry, 3) trust the cert in the machine root store.
 Filename: "{app}\NexusDeckCompanion.exe"; Parameters: "--ensure-cert"; Flags: runhidden waituntilterminated
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""& '{app}\setup-hostname.ps1'; & '{app}\setup-https.ps1'"""; Flags: runhidden
-Filename: "{app}\Run-NexusDeck.bat"; Description: "Launch NexusDeck now"; Flags: postinstall shellexec skipifsilent
+Filename: "{app}\NexusDeckCompanion.exe"; Description: "Launch NexusDeck now"; Flags: postinstall nowait skipifsilent runasoriginaluser

@@ -75,7 +75,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart="$DEST/NexusDeckCompanion"
+ExecStart="$DEST/NexusDeckCompanion" --minimized
 Restart=on-failure
 RestartSec=5
 

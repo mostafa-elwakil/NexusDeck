@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # NexusDeck Simulator - One-Click Launcher for Linux
-# Starts the companion server (venv) and opens the simulator in your browser
+# Starts the companion server + native desktop window (no browser tab)
 set -e
 
 echo "========================================"
-echo "NexusDeck Simulator Launcher"
+echo "NexusDeck Studio Launcher"
 echo "========================================"
 echo
 
@@ -29,31 +29,9 @@ echo "Installing dependencies..."
 pip install -q -r requirements.txt
 
 echo
-echo "[2/3] Starting Companion Server..."
-echo "Server URL: http://localhost:8765"
+echo "[2/3] Starting NexusDeck Companion in desktop mode..."
+echo "A NexusDeck window will open. The server also listens on"
+echo "http://localhost:8765 for the ESP32 and optional browser access."
 echo
 
-python3 server.py &
-SERVER_PID=$!
-
-sleep 3
-
-echo "[3/3] Opening Simulator..."
-if command -v xdg-open >/dev/null 2>&1; then
-    xdg-open "http://localhost:8765/" >/dev/null 2>&1 &
-fi
-
-echo "========================================"
-echo "NexusDeck Simulator is running!"
-echo "========================================"
-echo
-echo "Controls:"
-echo "  Ctrl+E       - Toggle Studio Mode"
-echo "  Ctrl+S       - Save Current Profile"
-echo "  ESC          - Close Inspector"
-echo
-echo "Press Ctrl+C to stop the server."
-echo
-
-trap 'kill $SERVER_PID 2>/dev/null' EXIT
-wait $SERVER_PID
+python3 server.py

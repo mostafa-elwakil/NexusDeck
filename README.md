@@ -17,7 +17,7 @@ A network-connected macro control deck built around the ESP32-2432S028 CYD displ
 - **Windows actions** — open URLs (in the system default browser or a browser you choose per button) and apps/commands, keyboard shortcuts (Ctrl/Alt/Shift/Win combos, function/media keys), **multi-step macros with pauses** (built in the Studio step editor, executed server-side so ESP32 buttons can run them), **Home Assistant device control** (lights, switches, scripts, scenes… via REST API), OBS Studio control (WebSocket), Docker, ping/HTTP checks, custom scripts. If an app is already running, its window is restored and brought to the front instead of launching a second copy
 - **PC audio control (Windows + Linux)** — master volume slider, mute toggle and output-device selector in **Studio → ⚙ System → Audio**, plus deck actions **Audio Volume** (up/down/set/mute/unmute/toggle) and **Audio Output Device** (next/previous/set) usable from buttons, macros, browser simulator and the ESP32. Windows uses Core Audio (`pycaw`/`comtypes`); Linux uses `pactl` (PulseAudio/PipeWire), `wpctl` (PipeWire) or `amixer` (ALSA fallback for volume/mute)
 - **Wi-Fi or Bluetooth LE transport** — the deck reaches the companion over your LAN (Wi-Fi) or directly over Bluetooth LE as **`NaxusKey`** (no pairing needed). Bluetooth can run as the primary link with a warm Wi-Fi backup, or as **Bluetooth only (Wi-Fi off)** which turns the ESP32's Wi-Fi radio off completely
-- **Browser simulator + Studio editor** — design buttons, live widgets, and profiles; every Apply syncs to the server and the ESP32
+- **Native desktop app + Studio editor** — NexusDeck opens in its own desktop window (WebView2 on Windows, no browser tab or address bar) with the full deck UI, live widgets, Studio profile editor and system panels; every Apply syncs to the server and the ESP32. The same UI is still served at `https://nexusdeck/` for optional browser access
 - **Built-in update check** — the companion itself checks GitHub Releases on startup and every 6 hours; when a newer version exists, the toolbar shows an **Update** button and **⚙ System → Updates** offers **Check now** plus a download link
 - **Hardened companion server** — rate limiting, CORS restricted to localhost, input validation, command-injection protection
 
@@ -25,7 +25,7 @@ A network-connected macro control deck built around the ESP32-2432S028 CYD displ
 
 ```text
 esp32-firmware/       PlatformIO Arduino firmware for ESP32-2432S028
-streamdeck-simulator/ Browser simulator, Studio profile editor, and Flask server
+streamdeck-simulator/ Desktop app UI, Studio profile editor, and Flask server
   server/             server.py, requirements.txt, profile_state.json, server_settings.json
   presets/            devops, media, obs, productivity profiles (all 4×3)
 esp32-micropython/    MicroPython alternative implementation
@@ -40,6 +40,7 @@ esp32-micropython/    MicroPython alternative implementation
 - PlatformIO (for firmware builds)
 - USB cable and an available serial port
 - Windows Firewall must allow inbound TCP traffic on port `8765`
+- Microsoft Edge WebView2 Runtime on Windows 10 (built into Windows 11 and current Edge installs); Linux uses a Chromium/Chrome/Edge `--app` window (or pywebview if installed)
 
 ## Download (No Python Needed)
 
@@ -54,7 +55,7 @@ Get the latest release from **GitHub → Releases**:
 
 1. **Windows**: run the `Setup-*.exe` installer — or extract the zip and run `Run-NexusDeck.bat`.
    **Linux**: extract the tarball and run `./install.sh` (add `--enable-background` to start at login, `--uninstall` to remove) — or just run `./run-nexusdeck.sh` portably.
-2. Open `https://nexusdeck/` (the installer sets this up; portable copies open `http://localhost:8765/`).
+2. NexusDeck opens in its own desktop window — no browser needed. The companion also still serves `https://nexusdeck/` (or `http://localhost:8765/` on portable copies) for the ESP32 and optional browser access.
 3. Your profiles/settings are saved next to the executable and survive updates — just overwrite the old executable with the new one.
 
 ### Verify downloads (SHA-256)
@@ -78,15 +79,16 @@ sha256sum -c firmware-esp32-2432S028-latest.bin.sha256
 
 ### Run in background (autostart at login)
 
-Click the **⚙ System** button in the web toolbar and turn on **Run in background**:
+Click the **⚙ System** button in the app toolbar and turn on **Run in background**:
 - **Windows**: creates a Startup-folder shortcut (per-user, no admin) that launches minimized — no console popup at logon. Turn it off to remove it.
 - **Linux**: installs a `--user` systemd service. Turn it off to remove it.
 - The **Updates** row shows the running version and checks GitHub Releases automatically (on startup and every 6 hours); **Check now** forces an immediate check and **Download update** opens the installer when a newer release exists. The toolbar also shows an **Update** button whenever a newer version is available.
 - The **Quit** button in the same panel stops the server (relaunch it from the app menu / shortcut).
+- Closing the desktop window keeps the companion server running in the background so your ESP32 never disconnects. Relaunching NexusDeck attaches a fresh window to that running server.
 
 > **Windows note:** the `.exe` is unsigned, so SmartScreen may show an "Unknown publisher" prompt on first run — click *More info → Run anyway*. Since v2.4.17 the installer stores the payload uncompressed (the companion exe is already compressed by PyInstaller), which avoids the nested-compression pattern that made Kaspersky flag v2.4.16 as `Trojan.Win64.Agent` even though the companion exe itself scanned clean. If another engine still flags it, verify its SHA-256 above, then add an exclusion or report it as a false positive instead of disinfecting — the portable zip is always a clean fallback. The installer also auto-closes a running instance before updating.
 >
-> The installed/portable `.exe` shows **no console window at all** — it runs silently in the background. Server logs go to `companion.log` in the state folder above. To stop it: web UI **⚙ System → Quit**, Task Manager (`NexusDeckCompanion.exe`), or `taskkill /IM NexusDeckCompanion.exe /F`.
+> The installed/portable `.exe` shows **no console window at all** — launching it opens the NexusDeck desktop window, and closing that window leaves the companion running silently in the background. Server logs go to `companion.log` in the state folder above. To stop it: app **⚙ System → Quit**, Task Manager (`NexusDeckCompanion.exe`), or `taskkill /IM NexusDeckCompanion.exe /F`. Start-at-logon passes `--minimized` so no window pops up at login.
 
 > Every push of a version tag (e.g. `git tag v1.0.0 && git push origin v1.0.0`) builds and publishes these files automatically via GitHub Actions.
 
@@ -104,13 +106,13 @@ cd streamdeck-simulator
 chmod +x run_simulator.sh && ./run_simulator.sh   # Linux
 ```
 
-The companion server listens on:
+A native NexusDeck desktop window opens automatically and the companion also listens on:
 
 ```text
 http://localhost:8765
 ```
 
-Open the simulator through that URL. The server must be running for profile synchronization and computer actions.
+The server must be running for profile synchronization and computer actions. The URL still works in a browser if you prefer (`python server.py --browser` forces browser mode; `--minimized` starts the server without a window for autostart/background use). On Linux, install `pywebview` + WebKit2 for a native GTK window; otherwise NexusDeck opens a dedicated Chromium/Chrome/Edge `--app` window and falls back to the default browser only if none is installed.
 
 ## Configure the ESP32 (No Code Editing Needed)
 
@@ -219,7 +221,7 @@ The CYD display uses these hardware connections:
 ### التحكم من الاستوديو
 
 1. شغّل خادم `streamdeck-simulator` (NexusDeck Companion).
-2. افتح `http://localhost:8765/` واضغط `Ctrl+E` (Studio).
+2. افتح نافذة NexusDeck (تُفتح تلقائياً) — أو `http://localhost:8765/` في المتصفح إن أردت — واضغط `Ctrl+E` (Studio).
 3. اختر زراً → **Action Type: WS2812 LED Matrix**.
 4. حدد: **LED Mode** (Off / Solid / Rainbow / Breathe / Chase)، **Color**،
    و**Brightness (0–80)**، ثم **Apply Changes**.
@@ -238,7 +240,7 @@ The CYD display uses these hardware connections:
 
 1. Start the simulator server.
 2. Power the ESP32 and complete the Wi-Fi setup portal (first boot only), or use Bluetooth-only mode with no Wi-Fi at all.
-3. Open `http://localhost:8765/` in a browser.
+3. Use the NexusDeck desktop window that opens automatically (or open `http://localhost:8765/` in a browser).
 4. Press `Ctrl+E` for Studio mode, edit buttons, and click **Apply Changes** — the ESP32 updates within ~1 second.
 5. Touch a button on the ESP32 to execute its configured action on the companion computer.
 
@@ -296,7 +298,7 @@ Base URL: `http://<pc-ip>:8765`
 | `/api/audio/status` | GET | Current master volume, mute state, active output device and available output devices |
 | `/api/audio/volume` | POST | Set master volume: `{"level": 0-100}`, `{"delta": ±N}`, `{"muted": true/false}` or `{"toggle_mute": true}` |
 | `/api/audio/output` | POST | Switch output device: `{"device_id": "…"}` (optionally `device_name`), or `{"operation": "next" \| "previous"}` |
-| `/api/device-status` | GET | Companion + ESP32 sync status for the web UI |
+| `/api/device-status` | GET | Companion + ESP32 sync status for the app UI |
 | `/api/settings` | GET/POST | Server/device settings database |
 | `/api/set-background` | POST | Update active profile background color (`#rrggbb`) |
 | `/api/set-esp-ip` | POST | Record the ESP32 address |
@@ -380,7 +382,7 @@ Tokens stay on this PC only. **Forget** disconnects anytime.
 ## Audio Control (Volume + Output Device)
 
 ### Studio → ⚙ System → Audio
-Open the **System** panel in the web toolbar to see and control the companion PC's audio:
+Open the **System** panel in the app toolbar to see and control the companion PC's audio:
 - **Volume** slider (0–100%) and **Mute / Unmute** button.
 - **Output** selector listing active playback devices; switching takes effect immediately.
 - **🔄** refreshes devices (for example after plugging in headphones or installing a Linux audio backend).
@@ -452,8 +454,8 @@ plain HTTP, which the ESP32 keeps using:
 
 1. **Name**: run `tools\setup-hostname.ps1` **as Administrator** (adds `127.0.0.1 nexusdeck` to hosts).
 2. **HTTPS is on by default** (optional `NEXUSDECK_HTTPS_PORT`, default 443 — falls back to 8443; disable with `NEXUSDECK_HTTPS=0`). A self-signed cert is auto-created in the state folder on first start.
-3. **Trust** (removes the browser warning): run `tools\trust-cert.ps1` **as Administrator**, restart the browser.
-4. Open `https://nexusdeck/` — Studio detects the origin automatically. OAuth redirect URIs (Google/Spotify dashboards) must use the new origin if you use them.
+3. **Trust** (removes the browser warning): run `tools\trust-cert.ps1` **as Administrator**, then reopen the NexusDeck window (or restart the browser).
+4. The desktop app prefers `https://nexusdeck/` when its certificate is trusted, otherwise it falls back to `http://localhost:8765/`. Open `https://nexusdeck/` in a browser too if you like — Studio detects the origin automatically. OAuth redirect URIs (Google/Spotify dashboards) must use the new origin if you use them.
 
 ## Tests
 

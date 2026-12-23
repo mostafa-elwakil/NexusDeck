@@ -1,9 +1,9 @@
 @echo off
 REM NexusDeck Simulator - One-Click Launcher for Windows
-REM This script starts the companion server and opens the simulator in your browser
+REM Starts the companion server in desktop mode (native window, no browser tab)
 
 echo ========================================
-echo NexusDeck Simulator Launcher
+echo NexusDeck Studio Launcher
 echo ========================================
 echo.
 
@@ -33,35 +33,21 @@ echo Installing dependencies...
 pip install -q -r requirements.txt
 
 echo.
-echo [2/3] Starting Companion Server...
-echo Server URL: http://localhost:8765
+echo [2/3] Starting NexusDeck Companion in desktop mode...
+echo A native NexusDeck window will open. The server also listens on
+echo http://localhost:8765 for the ESP32 and optional browser access.
 echo.
 
-REM Start server in background
-start "NexusDeck Server" cmd /c "python server.py"
+REM Start server + desktop window in its own console (logs stay visible)
+start "NexusDeck Companion" cmd /c "python server.py"
 
-REM Wait for server to start
-timeout /t 3 /nobreak >nul
-
-echo [3/3] Opening Simulator...
-echo.
-
-REM Go back to simulator root
-cd ..
-
-REM Open the simulator through Flask so profile sync is allowed
-start "" "http://localhost:8765/"
-
-echo ========================================
-echo NexusDeck Simulator is running!
-echo ========================================
-echo.
+echo [3/3] NexusDeck is starting in a desktop window.
 echo Controls:
 echo   Ctrl+E       - Toggle Studio Mode
 echo   Ctrl+S       - Save Current Profile
 echo   ESC          - Close Inspector
 echo.
-echo The companion server is running in the background.
-echo Close the server window to stop it.
+echo Closing the window keeps the companion running for your ESP32.
+echo Use System (gear) -> Quit in the app, or close the server console, to stop it.
 echo.
 pause

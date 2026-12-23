@@ -24,6 +24,7 @@ a = Analysis(
         (os.path.join(SIMULATOR_DIR, 'css'), 'css'),
         (os.path.join(SIMULATOR_DIR, 'js'), 'js'),
         (os.path.join(SIMULATOR_DIR, 'presets'), 'presets'),
+        (os.path.join(SPECPATH, 'assets'), 'assets'),
     ],
     hiddenimports=[
         'cryptography',
@@ -55,6 +56,13 @@ a = Analysis(
         'comtypes',
         'comtypes.client',
         'comtypes.gen',
+        # Native desktop window (pywebview + WebView2 via pythonnet).
+        'webview',
+        'webview.platforms.winforms',
+        'webview.platforms.edgechromium',
+        'webview.platforms.win32',
+        'pythonnet',
+        'clr_loader',
     ] if sys.platform == 'win32' else []),
     hookspath=[],
     hooksconfig={},

@@ -1,10 +1,10 @@
-# NexusDeck Simulator 🎮
+﻿# NexusDeck Simulator 🎮
 
 **محاكي NexusDeck الافتراضي - Virtual macro control deck simulator**
 
-محاكي واقعي ثلاثي الأبعاد لجهاز تحكم (Control Deck) يعمل في المتصفح بالكامل، مع أزرار تفاعلية، ويدجت حية، ومحرر مرئي للتخصيص.
+محاكي واقعي ثلاثي الأبعاد لجهاز تحكم (Control Deck) يعمل الآن كتطبيق سطح مكتب بنافذة أصلية (وأيضاً في المتصفح عند الحاجة)، مع أزرار تفاعلية، ويدجت حية، ومحرر مرئي للتخصيص.
 
-A realistic 3D virtual macro control deck simulator that runs entirely in the browser, featuring interactive buttons, live widgets, and a visual editor for customization.
+A realistic 3D virtual macro control deck simulator that runs in its own native desktop window (with optional browser access), featuring interactive buttons, live widgets, and a visual editor for customization.
 
 ---
 
@@ -74,18 +74,18 @@ A realistic 3D virtual macro control deck simulator that runs entirely in the br
 
 ### المتطلبات / Requirements
 
-- **متصفح حديث** / Modern web browser (Chrome, Firefox, Edge, Safari)
-- **Python 3.8+** (للسيرفر المساعد - اختياري) / (for Companion Server - optional)
+- **Windows 10/11 أو Linux** مع WebView2 Runtime (مدمج في Windows 11) أو متصفح Chromium/Chrome/Edge لنافذة التطبيق / Windows 10/11 or Linux with WebView2 Runtime (built into Windows 11) or Chromium/Chrome/Edge for the app window
+- **Python 3.8+** (للسيرفر المساعد والتطبيق) / (for Companion Server + desktop app)
 
 ### خطوات التشغيل / Setup Steps
 
-#### 1️⃣ تشغيل سريع (بدون سيرفر) / Quick Start (Browser Only)
+#### 1️⃣ تشغيل سريع (نافذة سطح المكتب) / Quick Start (Desktop App)
 
 ```bash
-# فقط افتح الملف في المتصفح
-# Simply open the file in your browser
-cd streamdeck-simulator
-# افتح index.html في المتصفح / Open index.html in browser
+# Windows: شغّل run_simulator.bat / run run_simulator.bat
+# Linux:   شغّل run_simulator.sh / run ./run_simulator.sh
+# تُفتح نافذة NexusDeck الأصلية تلقائياً — بدون متصفح
+# The native NexusDeck window opens automatically — no browser tab
 ```
 
 #### 2️⃣ تشغيل كامل (مع السيرفر) / Full Setup (With Server)
@@ -115,11 +115,10 @@ source venv/bin/activate
 # 3. ثبت المكتبات
 pip install -r requirements.txt
 
-# 4. شغل السيرفر
+# 4. شغل التطبيق (يفتح نافذة سطح المكتب ويشغل السيرفر معاً)
 python server.py
-
-# 5. افتح index.html في المتصفح
-# في نافذة أخرى، افتح streamdeck-simulator/index.html
+# للوصول من المتصفح فقط: python server.py --browser
+# للخلفية بدون نافذة:      python server.py --minimized
 ```
 
 ---

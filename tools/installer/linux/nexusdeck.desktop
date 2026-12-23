@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=NexusDeck
-Comment=NexusDeck Companion - Stream Deck simulator server
+Comment=NexusDeck - DIY macro control deck & Studio
 Exec=@APP_DIR@/run-nexusdeck.sh
 Icon=@APP_DIR@/nexusdeck.png
 Terminal=false

@@ -5,25 +5,30 @@ QUICK START
   Windows: double-click Run-NexusDeck.bat
   Linux:   chmod +x run-nexusdeck.sh NexusDeckCompanion && ./run-nexusdeck.sh
 
-  Then open https://nexusdeck/ (the Windows installer sets this up).
-  Portable copies without that setup use http://localhost:8765/.
+  NexusDeck opens in its own desktop window (no browser tab).
+  It still serves https://nexusdeck/ for the ESP32 and optional browser
+  access; portable copies without the hosts/cert setup use
+  http://localhost:8765/.
 
 FULL INSTALL
   Windows: run NexusDeck-Setup-*-windows-x64.exe. It needs Administrator
   ONCE: it maps https://nexusdeck/ to this PC and trusts the self-signed
-  certificate so the browser opens without a warning. Creates a desktop
-  icon with the NexusDeck logo (untick in setup to skip) + optional
-  start automatically at logon.
+  certificate so the app and browser open without a warning. Creates a
+  desktop icon that launches the NexusDeck desktop window (untick in
+  setup to skip) + optional start automatically at logon in the
+  background.
   Linux:   ./install.sh [--enable-background] [--uninstall]
   installs to ~/.local (app menu entry + optional login service).
 
 BACKGROUND MODE
-  In the web UI, click the System (gear) button and turn on
+  In the NexusDeck app, click the System (gear) button and turn on
   "Run in background" to start automatically at login, or off to stop it.
-  Use the Quit button there to stop the server.
+  Closing the desktop window keeps the server running for the ESP32;
+  relaunch NexusDeck to reopen the window. Use the Quit button to stop
+  the server completely.
 
 WHAT'S INSIDE
-  NexusDeckCompanion(.exe) - the companion server, web simulator UI included.
+  NexusDeckCompanion(.exe) - the companion server + desktop app UI.
   Logs go to companion.log in the same state folder below.
   Your profiles/settings live in ONE shared per-user folder and survive
   updates and restarts, no matter which copy you run (installed or dev):
@@ -43,5 +48,5 @@ FIRST RUN ON ESP32
 NOTES
   - Keep this computer and the ESP32 on the same network (2.4 GHz Wi-Fi).
   - Allow inbound TCP port 8765 (and 443 for https://nexusdeck/) in the
-    firewall if the ESP32 or the browser cannot connect.
+    firewall if the ESP32 (or optional browser) cannot connect.
   - Run only on a trusted network: the server can execute computer actions.
