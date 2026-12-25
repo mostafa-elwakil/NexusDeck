@@ -92,6 +92,26 @@
     color: var(--muted);
 }
 
+.connection-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.connection-pill .connection-icon:empty {
+    display: none;
+}
+
+.connection-pill[data-link="bt"] .connection-icon {
+    font-weight: 700;
+    color: #4f8dff;
+}
+
+.connection-pill[data-link="bt"].is-online {
+    color: #6fa3ff;
+    border-color: rgba(79, 141, 255, 0.4);
+}
+
 .app-brand {
     display: flex;
     align-items: center;

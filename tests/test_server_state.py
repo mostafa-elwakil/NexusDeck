@@ -175,6 +175,57 @@ class AuditBackupTest(unittest.TestCase):
             self.assertEqual(response.status_code, 400)
 
 
+class DeckLivenessStatusTest(unittest.TestCase):
+    """The footer must show a live deck as connected even between profile pulls."""
+
+    ESP = {'X-NexusDeck-Client': 'esp32'}
+
+    def setUp(self):
+        self._saved_state = dict(server.esp32_device_state)
+        server.esp32_device_state.update({
+            'last_sync': None,
+            'last_seen': None,
+            'profile_name': None,
+            'button_count': 0,
+        })
+
+        def restore():
+            server.esp32_device_state.clear()
+            server.esp32_device_state.update(self._saved_state)
+        self.addCleanup(restore)
+
+    def _status(self, settings):
+        with mock.patch.object(server, 'server_settings', settings):
+            client = server.app.test_client()
+            return client.get('/api/device-status').get_json()['esp32']
+
+    def test_health_poll_keeps_the_deck_connected_without_a_profile_pull(self):
+        settings = {'transport': 'wifi'}
+        with mock.patch.object(server, 'server_settings', settings), \
+                mock.patch.object(server, '_persist_server_settings'):
+            client = server.app.test_client()
+            client.get('/api/health', headers=self.ESP)
+        esp = self._status(settings)
+        self.assertTrue(esp['connected'])
+        self.assertIsNotNone(esp['last_seen'])
+        self.assertFalse(esp['bt_linked'])
+
+    def test_bt_link_marks_the_deck_connected_before_any_poll(self):
+        settings = {'transport': 'bt', 'bt_only': True}
+        with mock.patch.object(server, '_bt_bridge_status',
+                               return_value={'connected': True}):
+            esp = self._status(settings)
+        self.assertTrue(esp['connected'])
+        self.assertTrue(esp['bt_linked'])
+
+    def test_stale_deck_without_link_is_offline(self):
+        settings = {'transport': 'bt'}
+        with mock.patch.object(server, '_bt_bridge_status',
+                               return_value={'connected': False}):
+            esp = self._status(settings)
+        self.assertFalse(esp['connected'])
+
+
 class SingleInstanceTest(unittest.TestCase):
     def test_second_instance_exits(self):
         port = _free_port()

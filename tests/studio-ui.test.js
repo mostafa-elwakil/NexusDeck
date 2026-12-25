@@ -169,3 +169,113 @@ describe('keyComboFromEvent', () => {
         assert.equal(combo({ key: 'Dead' }), null);
     });
 });
+
+describe('footer status pills', () => {
+    function makePill(extra = {}) {
+        const classes = new Set();
+        const icon = { textContent: '' };
+        const label = { textContent: '' };
+        return Object.assign({
+            dataset: {},
+            title: '',
+            textContent: '',
+            classList: {
+                toggle(name, on) {
+                    if (on) classes.add(name); else classes.delete(name);
+                },
+                remove(name) { classes.delete(name); },
+                add(name) { classes.add(name); },
+                contains(name) { return classes.has(name); },
+            },
+            querySelector(selector) {
+                if (selector === '.connection-icon') return icon;
+                if (selector === '.connection-label') return label;
+                return null;
+            },
+            icon,
+            label,
+            classes,
+        }, extra);
+    }
+
+    function withDocument(pill, fn) {
+        const previous = global.document;
+        global.document = { getElementById: (id) => (id === pill.id ? pill : null) };
+        try {
+            fn();
+        } finally {
+            if (previous === undefined) delete global.document;
+            else global.document = previous;
+        }
+    }
+
+    const connection = (ctx) => {
+        const pill = makePill({ id: 'connection-status' });
+        withDocument(pill, () => StudioUI.prototype.updateConnectionStatus.call(ctx));
+        return pill;
+    };
+
+    it('shows Bluetooth as connected when the BLE link is up', () => {
+        const pill = connection({
+            actions: { serverAvailable: true },
+            esp32Connected: false,
+            transportInfo: {
+                mode: 'bt_only',
+                bt: { connected: true, device: 'NaxusKey', last_rtt_ms: 2.2 },
+                deck: {},
+            },
+        });
+        assert.equal(pill.dataset.link, 'bt');
+        assert.equal(pill.label.textContent, 'Bluetooth · connected · 2 ms');
+        assert.ok(pill.classList.contains('is-online'));
+    });
+
+    it('shows searching when Bluetooth is selected but not linked', () => {
+        const pill = connection({
+            actions: { serverAvailable: true },
+            esp32Connected: false,
+            transportInfo: {
+                mode: 'bt_only',
+                bt: { connected: false, last_error: '' },
+                deck: {},
+            },
+        });
+        assert.equal(pill.label.textContent, 'Bluetooth · searching');
+        assert.ok(pill.classList.contains('is-offline'));
+    });
+
+    it('never calls a Bluetooth-only deck ESP32 stale', () => {
+        const pill = makePill({ id: 'esp32-status' });
+        const ctx = {
+            actions: { serverAvailable: true },
+            esp32Connected: true,
+            transportInfo: { mode: 'bt_only', bt: { connected: true }, deck: {} },
+            updateConnectionStatus() {},
+        };
+        withDocument(pill, () => StudioUI.prototype.updateEsp32Status.call(ctx, {
+            connected: true,
+            last_sync: '2026-12-25T12:00:00',
+            seconds_ago: 120,
+            seconds_since_seen: 3,
+            profile_name: 'DevOps Dashboard',
+        }));
+        assert.ok(pill.classList.contains('is-online'));
+        assert.ok(pill.textContent.startsWith('ESP32 synced'));
+        assert.ok(!pill.textContent.includes('stale'));
+    });
+
+    it('shows the WiFi fallback when Bluetooth dropped', () => {
+        const pill = connection({
+            actions: { serverAvailable: true },
+            esp32Connected: true,
+            transportInfo: {
+                mode: 'bt',
+                bt: { connected: false },
+                deck: { wifi_backup: '192.168.1.20' },
+            },
+        });
+        assert.equal(pill.dataset.link, 'wifi');
+        assert.equal(pill.label.textContent, 'WiFi backup · connected');
+        assert.ok(pill.classList.contains('is-online'));
+    });
+});

@@ -17,6 +17,9 @@ class StudioUI {
         this.editorMode = 'player'; // 'player' or 'studio'
         this.theme = localStorage.getItem('streamdeck_theme') || 'dark';
         this.deviceStatusTimer = null;
+        this.transportTimer = null;
+        this.transportInfo = null;
+        this.esp32Connected = false;
         this.espSettings = null;
         this.obsHandlers = { operationChange: null, testClick: null };
         this.latestUpdate = null;
@@ -226,6 +229,9 @@ class StudioUI {
             <p class="footer-hint"><kbd>Ctrl</kbd>+<kbd>E</kbd> studio · <kbd>Ctrl</kbd>+<kbd>S</kbd> save · click a key to run</p>
             <div class="footer-status-group">
                 <span id="companion-version" class="status-pill" title="Companion server version">v—</span>
+                <div id="connection-status" class="status-pill connection-pill is-offline" role="status" title="How the deck is connected">
+                    <span class="connection-icon" aria-hidden="true"></span><span class="connection-label">Link —</span>
+                </div>
                 <div id="esp32-status" class="status-pill is-offline" role="status" title="ESP32 hardware sync">ESP32 offline</div>
                 <div id="server-status" class="status-pill is-offline" role="status">Companion offline</div>
             </div>
@@ -1399,7 +1405,6 @@ class StudioUI {
         const wifiBtn = document.getElementById('btn-transport-wifi');
         const btBtn = document.getElementById('btn-transport-bt');
         const btOnlyBtn = document.getElementById('btn-transport-bt-only');
-        if (!line) return;
         try {
             const response = await fetch(`${this.actions.serverUrl}/api/bt/status`);
             const data = await response.json();
@@ -1407,6 +1412,9 @@ class StudioUI {
             const btOnly = data.transport === 'bt' && !!data.bt_only;
             const mode = data.transport !== 'bt' ? 'wifi' : (btOnly ? 'bt_only' : 'bt');
             const bt = data.bt || {};
+            this.transportInfo = { mode, bt, deck: data.deck || {} };
+            this.updateConnectionStatus();
+            if (!line) return;
             if (wifiBtn) wifiBtn.classList.toggle('is-active', mode === 'wifi');
             if (btBtn) btBtn.classList.toggle('is-active', mode === 'bt');
             if (btOnlyBtn) btOnlyBtn.classList.toggle('is-active', mode === 'bt_only');
@@ -1429,7 +1437,54 @@ class StudioUI {
             }
             this.renderDeckStatus(data.deck, mode);
         } catch (error) {
-            if (!quiet) line.textContent = `Connection status unavailable: ${error.message}`;
+            this.transportInfo = null;
+            this.updateConnectionStatus();
+            if (!quiet && line) line.textContent = `Connection status unavailable: ${error.message}`;
+        }
+    }
+
+    // Footer pill: which link the deck is using right now (Bluetooth / WiFi)
+    // and whether it is actually reachable over it.
+    updateConnectionStatus() {
+        const pill = document.getElementById('connection-status');
+        if (!pill) return;
+        const icon = pill.querySelector('.connection-icon');
+        const label = pill.querySelector('.connection-label');
+        const info = this.transportInfo;
+        const set = (kind, text, online, title) => {
+            pill.dataset.link = kind;
+            pill.classList.toggle('is-online', online);
+            pill.classList.toggle('is-offline', !online);
+            if (icon) icon.textContent = kind === 'bt' ? 'ᛒ' : (kind === 'wifi' ? '📶' : '');
+            if (label) label.textContent = text;
+            pill.title = title;
+        };
+
+        if (!this.actions.serverAvailable || !info) {
+            set('none', 'Link unknown', false, 'Companion offline - connection type unavailable');
+            return;
+        }
+
+        const esp32Online = !!this.esp32Connected;
+        if (info.mode === 'wifi') {
+            set('wifi', esp32Online ? 'WiFi · connected' : 'WiFi · waiting',
+                esp32Online, 'Deck connects over WiFi (LAN)');
+            return;
+        }
+
+        const bt = info.bt || {};
+        const btOnly = info.mode === 'bt_only';
+        if (bt.connected) {
+            const rtt = bt.last_rtt_ms ? ` · ${Math.round(bt.last_rtt_ms)} ms` : '';
+            set('bt', `Bluetooth · connected${rtt}`, true,
+                `Deck connected over Bluetooth${bt.device ? ` (${bt.device})` : ''}`
+                + (btOnly ? ' - WiFi radio off' : ''));
+        } else if (!btOnly && esp32Online && info.deck && info.deck.wifi_backup) {
+            set('wifi', 'WiFi backup · connected', true,
+                `Bluetooth link down - deck using WiFi backup ${info.deck.wifi_backup}`);
+        } else {
+            set('bt', 'Bluetooth · searching', false,
+                bt.last_error ? `Bluetooth: ${bt.last_error}` : 'Searching for the deck over Bluetooth…');
         }
     }
 
@@ -2459,25 +2514,46 @@ class StudioUI {
     }
 
     updateEsp32Status(esp32State) {
+        this.esp32Connected = !!(esp32State && esp32State.connected);
+        this.updateConnectionStatus();
         const pill = document.getElementById('esp32-status');
         if (!pill) return;
 
-        if (!esp32State || !esp32State.last_sync) {
+        if (!esp32State) {
             pill.classList.remove('is-online');
             pill.classList.add('is-offline');
-            pill.textContent = 'ESP32 not synced';
-            pill.title = 'No ESP32 sync detected yet';
+            pill.textContent = 'ESP32 offline';
+            pill.title = 'ESP32 hardware sync';
             return;
         }
 
         const connected = !!esp32State.connected;
+        if (!esp32State.last_sync) {
+            pill.classList.toggle('is-online', connected);
+            pill.classList.toggle('is-offline', !connected);
+            pill.textContent = connected ? 'ESP32 online' : 'ESP32 not synced';
+            const seen = esp32State.seconds_since_seen != null
+                ? `Deck seen ${Math.round(esp32State.seconds_since_seen)}s ago`
+                : '';
+            pill.title = connected ? (seen || 'Deck connected') : 'No ESP32 sync detected yet';
+            return;
+        }
+
         pill.classList.toggle('is-online', connected);
         pill.classList.toggle('is-offline', !connected);
 
         const ago = esp32State.seconds_ago != null ? `${Math.round(esp32State.seconds_ago)}s ago` : '';
         const profile = esp32State.profile_name ? ` · ${esp32State.profile_name}` : '';
-        pill.textContent = connected ? `ESP32 synced ${ago}${profile}` : `ESP32 stale ${ago}`;
-        pill.title = `Last hardware sync: ${esp32State.last_sync}`;
+        if (connected) {
+            const seen = esp32State.seconds_since_seen != null
+                ? ` · deck seen ${Math.round(esp32State.seconds_since_seen)}s ago`
+                : '';
+            pill.textContent = `ESP32 synced ${ago}${profile}`;
+            pill.title = `Last hardware sync: ${esp32State.last_sync}${seen}`;
+        } else {
+            pill.textContent = `ESP32 stale ${ago}`;
+            pill.title = `Last hardware sync: ${esp32State.last_sync}`;
+        }
     }
 
     updateServerStatus(available) {

@@ -1934,6 +1934,7 @@ def health_check():
     # and a deck whose saved URL went stale would need the setup portal again.
     # BLE-tunnelled calls come from loopback and are ignored on purpose.
     if request.headers.get('X-NexusDeck-Client') == 'esp32':
+        _record_esp32_seen()
         peer = (request.remote_addr or '').strip()
         if peer and not peer.startswith('127.') and \
                 server_settings.get('deck_lan_ip') != peer:
@@ -2779,9 +2780,12 @@ def _persist_profile(profile):
 
 current_profile = _load_persisted_profile()
 
-# ESP32 device sync tracking (updated when hardware polls /api/get-profile)
+# ESP32 device sync tracking. `last_seen` moves on every health poll from the
+# deck (including over the BLE tunnel); `last_sync` only moves when the deck
+# pulls /api/get-profile, which it skips while the profile hash is unchanged.
 esp32_device_state = {
     'last_sync': None,
+    'last_seen': None,
     'profile_name': None,
     'button_count': 0,
 }
@@ -2789,9 +2793,16 @@ esp32_device_state = {
 
 def _record_esp32_sync(profile):
     """Track the last time the ESP32 hardware pulled the active profile."""
-    esp32_device_state['last_sync'] = datetime.now().isoformat()
+    now = datetime.now().isoformat()
+    esp32_device_state['last_sync'] = now
+    esp32_device_state['last_seen'] = now
     esp32_device_state['profile_name'] = profile.get('name')
     esp32_device_state['button_count'] = len(profile.get('buttons') or [])
+
+
+def _record_esp32_seen():
+    """Track that the deck is alive even when no profile pull is needed."""
+    esp32_device_state['last_seen'] = datetime.now().isoformat()
 
 
 def _best_local_ip_for(peer: str) -> str:
@@ -4023,16 +4034,37 @@ def device_status():
     log_request('GET /api/device-status')
 
     last_sync = esp32_device_state.get('last_sync')
+    last_seen = esp32_device_state.get('last_seen')
+    now = datetime.now()
     seconds_ago = None
     connected = False
 
     if last_sync:
         try:
             sync_time = datetime.fromisoformat(last_sync)
-            seconds_ago = round((datetime.now() - sync_time).total_seconds(), 1)
+            seconds_ago = round((now - sync_time).total_seconds(), 1)
             connected = seconds_ago <= 20
         except ValueError:
             seconds_ago = None
+
+    # The deck only pulls /api/get-profile when the profile hash changes, so
+    # a live deck can go a long time without a sync. Its periodic health poll
+    # (WiFi or BLE tunnel) is the real liveness signal.
+    seconds_since_seen = None
+    if last_seen:
+        try:
+            seen_time = datetime.fromisoformat(last_seen)
+            seconds_since_seen = round((now - seen_time).total_seconds(), 1)
+            if seconds_since_seen <= 45:
+                connected = True
+        except ValueError:
+            seconds_since_seen = None
+
+    bt_linked = False
+    if _bt_enabled_setting():
+        bt_linked = bool(_bt_bridge_status().get('connected'))
+        if bt_linked:
+            connected = True
 
     return jsonify({
         'success': True,
@@ -4040,8 +4072,11 @@ def device_status():
             'connected': connected,
             'last_sync': last_sync,
             'seconds_ago': seconds_ago,
+            'last_seen': last_seen,
+            'seconds_since_seen': seconds_since_seen,
             'profile_name': esp32_device_state.get('profile_name'),
             'button_count': esp32_device_state.get('button_count', 0),
+            'bt_linked': bt_linked,
         },
         'profile_name': current_profile.get('name'),
         'timestamp': datetime.now().isoformat()
